@@ -384,6 +384,8 @@ class Reader(
         _state.update { it.copy(buffering = true) }
         registerNoisy()
         playJob = scope.launch {
+            // The selected voice may still be loading if the app just started (sharing, for example).
+            voices.awaitSelected()
             val voice = voices.resolveFor(content.document.language) ?: voices.resolve()
             if (voice == null) {
                 showError("Download a voice first")

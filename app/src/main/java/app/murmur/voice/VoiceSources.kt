@@ -5,8 +5,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** All voice sources together: the one place the app asks "which voices exist" and "speak with which". */
 class VoiceSources(
@@ -49,9 +51,26 @@ class VoiceSources(
         return voices.value.filter { it.id in ready && languageOf(it) == language }.maxByOrNull { it.qualityRank }
     }
 
+    /**
+     * Waits (briefly) for the selected voice's source to finish loading its voice list. Google
+     * voices load in the background, so right after the app starts (a share from another app, for
+     * example) the selected voice isn't listed yet and [resolve] would fall back to another voice.
+     */
+    suspend fun awaitSelected() {
+        val id = settings.voice.value ?: return
+        if (byId(id) != null) return
+        val source = sources.firstOrNull { id.startsWith("${it.id}:") } ?: return
+        if (source.loaded.value) return
+        source.activate()
+        withTimeoutOrNull(SOURCE_LOAD_WAIT_MS) { source.loaded.first { it } }
+    }
+
     fun hasAnyInstalled(): Boolean = installed.value.isNotEmpty()
 
-    fun byId(id: String?): Voice? = id?.let { wanted -> voices.value.firstOrNull { it.id == wanted } }
+    // Straight from the sources, so a source that just finished loading is seen at once.
+    fun byId(id: String?): Voice? = id?.let { wanted ->
+        sources.firstNotNullOfOrNull { source -> source.voices.value.firstOrNull { it.id == wanted } }
+    }
 
     fun sourceOf(voice: Voice): VoiceSource = sources.first { it.id == voice.sourceId }
 
@@ -86,5 +105,10 @@ class VoiceSources(
     private fun fallback(ready: Set<String>): String? {
         packs.installedPacks().firstOrNull()?.let { return sherpa.defaultVoiceId(it) }
         return voices.value.firstOrNull { it.id in ready }?.id
+    }
+
+    private companion object {
+        /** How long playback waits for a slow voice source before using another voice. */
+        const val SOURCE_LOAD_WAIT_MS = 8_000L
     }
 }
