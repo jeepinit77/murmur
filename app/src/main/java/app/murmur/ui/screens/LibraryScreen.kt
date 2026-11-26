@@ -18,6 +18,14 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.RemoveDone
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -176,6 +184,10 @@ fun LibraryScreen(
     val notificationReading by c.settings.notificationReading.collectAsStateWithLifecycle()
     val finished by c.library.finished.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
+    var typeFilter by rememberSaveable { mutableStateOf(TypeFilter.ALL) }
+    // Ids of selected items; selection mode is on while any are selected.
+    var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    val selecting = selected.isNotEmpty()
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     var notificationTip by remember { mutableStateOf(!c.settings.notificationTipDismissed) }
 
@@ -188,6 +200,37 @@ fun LibraryScreen(
     BackHandler(enabled = searching) {
         searching = false
         query = ""
+    }
+    BackHandler(enabled = selecting) { selected = emptyList() }
+
+    /** Removes items after the Undo message has gone, unless Undo is tapped. */
+    fun deleteItems(ids: List<String>, message: String) {
+        val removing = ids.toSet()
+        if (state.docId in removing) c.reader.close()
+        pendingDeletes = pendingDeletes + removing
+        // The removal waits for the Undo message's outcome. It runs in the app's scope,
+        // so leaving the library doesn't cancel it; without an answer it goes ahead.
+        val undone = CompletableDeferred<Boolean>()
+        c.appScope.launch {
+            if (withTimeoutOrNull(UNDO_WINDOW_MS) { undone.await() } == true) return@launch
+            val gone = c.library.docs.value.filter { it.id in removing }
+            for (doc in gone) {
+                c.reader.removeFromQueue(doc.id)
+                c.library.delete(doc.id)
+            }
+            for (doc in gone) {
+                val site = c.siteIcons.key(doc.source)
+                if (site != null && c.library.docs.value.none { it.id !in removing && c.siteIcons.key(it.source) == site }) {
+                    c.siteIcons.remove(doc.source)
+                }
+            }
+        }
+        scope.launch {
+            val result = snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Long)
+            val undo = result == SnackbarResult.ActionPerformed
+            undone.complete(undo)
+            if (undo) pendingDeletes = pendingDeletes - removing
+        }
     }
 
     // Offer a link the user just copied, unless it's already in the library or was dismissed.
@@ -233,7 +276,33 @@ fun LibraryScreen(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            if (searching) {
+            if (selecting) {
+                val visible = docs.filter { it.id !in pendingDeletes && typeFilter.matches(it) && filter.matches(it, progress[it.id] ?: 0, it.id in finished) }
+                val chosen = docs.filter { it.id in selected }
+                SelectionTopBar(
+                    count = selected.size,
+                    allSelected = visible.isNotEmpty() && visible.all { it.id in selected },
+                    anyUnfinished = chosen.any { it.id !in finished },
+                    onClose = { selected = emptyList() },
+                    onSelectAll = { selected = (selected + visible.map { it.id }).distinct() },
+                    onSetFinished = { done ->
+                        chosen.filter { it.status == DocStatus.READY }.forEach { c.library.setFinished(it.id, done) }
+                        selected = emptyList()
+                    },
+                    onAddToQueue = {
+                        val ready = chosen.filter { it.status == DocStatus.READY && it.id != state.docId && it.id !in state.queuedIds }
+                        // In the order they appear in the library.
+                        ready.forEach { c.reader.enqueue(it.id) }
+                        Toast.makeText(context, if (ready.size == 1) "Added 1 item to Up next" else "Added ${ready.size} items to Up next", Toast.LENGTH_SHORT).show()
+                        selected = emptyList()
+                    },
+                    onDelete = {
+                        val ids = selected
+                        selected = emptyList()
+                        deleteItems(ids, if (ids.size == 1) "Deleted 1 item" else "Deleted ${ids.size} items")
+                    },
+                )
+            } else if (searching) {
                 SearchTopBar(
                     query = query,
                     placeholder = "Search library",
@@ -258,7 +327,7 @@ fun LibraryScreen(
             }
         },
         floatingActionButton = {
-            if (searching) return@Scaffold // no Add button while searching
+            if (searching || selecting) return@Scaffold // no Add button while searching or selecting
             // One sized child: Scaffold drops zero-size children of this slot, which hid the menu.
             Box {
                 // The label helps while the library is empty; afterwards the + is enough.
@@ -367,8 +436,11 @@ fun LibraryScreen(
             } else if (docs.isEmpty()) {
                 EmptyLibrary()
             } else {
-                FilterChips(filter, onChange = { filter = it })
-                val shown = docs.filter { it.id !in pendingDeletes && filter.matches(it, progress[it.id] ?: 0, it.id in finished) }
+                val types = remember(docs) { TypeFilter.entries.filter { t -> t == TypeFilter.ALL || docs.any { t.matches(it) } } }
+                // A type that no longer has any items (all deleted) falls back to all types.
+                if (typeFilter !in types) typeFilter = TypeFilter.ALL
+                FilterChips(filter, onChange = { filter = it }, typeFilter, types, onTypeChange = { typeFilter = it })
+                val shown = docs.filter { it.id !in pendingDeletes && typeFilter.matches(it) && filter.matches(it, progress[it.id] ?: 0, it.id in finished) }
                 if (shown.isEmpty()) {
                     Text(
                         filter.emptyText, style = MaterialTheme.typography.bodyLarge,
@@ -393,8 +465,12 @@ fun LibraryScreen(
                             finished = doc.id in finished,
                             nowPlaying = nowPlaying,
                             playing = nowPlaying && state.playWhenReady && !state.ended,
+                            selected = if (selecting) doc.id in selected else null,
+                            onLongClick = { if (doc.id !in selected) selected = selected + doc.id },
                             onClick = {
-                                if (doc.status == DocStatus.READY) {
+                                if (selecting) {
+                                    selected = if (doc.id in selected) selected - doc.id else selected + doc.id
+                                } else if (doc.status == DocStatus.READY) {
                                     onOpen(doc.id)
                                 } else {
                                     scope.launch { c.imports.retry(doc.id) }
@@ -411,32 +487,7 @@ fun LibraryScreen(
                             onOpenOriginal = { openOriginal(context, doc) },
                             onSignIn = { context.startActivity(SiteSignInActivity.intent(context, doc.source, doc.id)) },
                             onSetFinished = { done -> c.library.setFinished(doc.id, done) },
-                            onDelete = {
-                                if (state.docId == doc.id) c.reader.close()
-                                pendingDeletes = pendingDeletes + doc.id
-                                // The removal waits for the Undo message's outcome. It runs in the app's scope,
-                                // so leaving the library doesn't cancel it; without an answer it goes ahead.
-                                val undone = CompletableDeferred<Boolean>()
-                                c.appScope.launch {
-                                    if (withTimeoutOrNull(UNDO_WINDOW_MS) { undone.await() } == true) return@launch
-                                    c.reader.removeFromQueue(doc.id)
-                                    c.library.delete(doc.id)
-                                    val site = c.siteIcons.key(doc.source)
-                                    if (site != null && c.library.docs.value.none { it.id != doc.id && c.siteIcons.key(it.source) == site }) {
-                                        c.siteIcons.remove(doc.source)
-                                    }
-                                }
-                                scope.launch {
-                                    val result = snackbar.showSnackbar(
-                                        "Deleted “${doc.title}”",
-                                        actionLabel = "Undo",
-                                        duration = SnackbarDuration.Long,
-                                    )
-                                    val undo = result == SnackbarResult.ActionPerformed
-                                    undone.complete(undo)
-                                    if (undo) pendingDeletes = pendingDeletes - doc.id
-                                }
-                            },
+                            onDelete = { deleteItems(listOf(doc.id), "Deleted “${doc.title}”") },
                         )
                     }
                 }
@@ -550,11 +601,43 @@ fun SearchTopBar(
 }
 
 @Composable
-private fun FilterChips(selected: LibraryFilter, onChange: (LibraryFilter) -> Unit) {
+private fun FilterChips(
+    selected: LibraryFilter,
+    onChange: (LibraryFilter) -> Unit,
+    type: TypeFilter,
+    types: List<TypeFilter>,
+    onTypeChange: (TypeFilter) -> Unit,
+) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        // Only when the library has more than one type of item.
+        if (types.size > 2) {
+            item {
+                var open by remember { mutableStateOf(false) }
+                Box {
+                    FilterChip(
+                        selected = type != TypeFilter.ALL,
+                        onClick = { open = true },
+                        label = { Text(type.label) },
+                        leadingIcon = { Icon(type.icon, null, Modifier.size(FilterChipDefaults.IconSize)) },
+                        trailingIcon = { Icon(Icons.Default.ArrowDropDown, "Type", Modifier.size(FilterChipDefaults.IconSize)) },
+                        shape = CircleShape,
+                    )
+                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                        types.forEach { t ->
+                            DropdownMenuItem(
+                                text = { Text(t.label) },
+                                leadingIcon = { Icon(t.icon, null) },
+                                trailingIcon = { if (t == type) Icon(Icons.Default.Check, "Selected") },
+                                onClick = { open = false; onTypeChange(t) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
         items(LibraryFilter.entries) { f ->
             FilterChip(
                 selected = selected == f,
@@ -600,6 +683,70 @@ private fun EmptyLibrary() {
 }
 
 /** How the library list is narrowed down by the chips under the top bar. */
+/** What kind of item: web page, PDF, book, image, shared text or text file. */
+private enum class TypeFilter(val label: String) {
+    ALL("All types"), WEB("Web pages"), PDF("PDFs"), BOOK("Books"), IMAGE("Images"), SHARED("Shared text"), FILE("Text files");
+
+    val icon: ImageVector
+        get() = when (this) {
+            ALL -> Icons.Default.Category
+            WEB -> Icons.Default.Link
+            PDF -> Icons.Default.PictureAsPdf
+            BOOK -> Icons.Default.MenuBook
+            IMAGE -> Icons.Default.Image
+            SHARED -> Icons.Default.ShortText
+            FILE -> Icons.Default.Description
+        }
+
+    fun matches(doc: DocMeta): Boolean = when (this) {
+        ALL -> true
+        WEB -> doc.kind == Importer.KIND_WEB || (doc.kind != Importer.KIND_PDF && doc.source.startsWith("http"))
+        PDF -> doc.kind == Importer.KIND_PDF
+        BOOK -> doc.kind == Importer.KIND_EPUB
+        IMAGE -> doc.kind == Importer.KIND_IMAGE
+        SHARED -> doc.kind == Importer.KIND_TEXT && doc.source == "Shared text"
+        FILE -> doc.kind == Importer.KIND_TEXT && doc.source != "Shared text" && !doc.source.startsWith("http")
+    }
+}
+
+/** Replaces the library's top bar while items are selected. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectionTopBar(
+    count: Int,
+    allSelected: Boolean,
+    anyUnfinished: Boolean,
+    onClose: () -> Unit,
+    onSelectAll: () -> Unit,
+    onSetFinished: (Boolean) -> Unit,
+    onAddToQueue: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    TopAppBar(
+        navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Cancel selection") } },
+        title = { Text("$count selected") },
+        actions = {
+            if (!allSelected) IconButton(onClick = onSelectAll) { Icon(Icons.Default.SelectAll, "Select all") }
+            IconButton(onClick = { onSetFinished(anyUnfinished) }) {
+                Icon(if (anyUnfinished) Icons.Default.DoneAll else Icons.Default.RemoveDone, if (anyUnfinished) "Mark as done" else "Mark as unread")
+            }
+            IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "Delete") }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Add to Up next") }, onClick = { menu = false; onAddToQueue() })
+                    if (anyUnfinished) {
+                        DropdownMenuItem(text = { Text("Mark as unread") }, onClick = { menu = false; onSetFinished(false) })
+                    } else {
+                        DropdownMenuItem(text = { Text("Mark as done") }, onClick = { menu = false; onSetFinished(true) })
+                    }
+                }
+            }
+        },
+    )
+}
+
 private enum class LibraryFilter(val label: String) {
     ALL("All"), READING("Reading"), UNREAD("Unread"), DONE("Done");
 
@@ -627,6 +774,7 @@ private enum class LibraryFilter(val label: String) {
         }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun DocRow(
     doc: DocMeta,
@@ -638,6 +786,10 @@ private fun DocRow(
     nowPlaying: Boolean = false,
     playing: Boolean = false,
     showDate: Boolean = false,
+    /** Null outside selection mode; otherwise whether this item is selected. */
+    selected: Boolean? = null,
+    /** Null disables long press (search results). */
+    onLongClick: (() -> Unit)? = null,
     onReload: () -> Unit = {},
     onOpenOriginal: () -> Unit = {},
     onSignIn: () -> Unit = {},
@@ -654,12 +806,25 @@ private fun DocRow(
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
             .clip(MaterialTheme.shapes.large)
-            .background(if (nowPlaying) colors.primaryContainer.copy(alpha = 0.55f) else Color.Transparent)
-            .clickable(onClick = onClick)
+            .background(
+                when {
+                    selected == true -> colors.secondaryContainer
+                    nowPlaying -> colors.primaryContainer.copy(alpha = 0.55f)
+                    else -> Color.Transparent
+                },
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = if (onLongClick != null) "Select" else null)
             .padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        DocIcon(doc.source, doc.kind, doc.status)
+        if (selected == true) {
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).background(colors.primary),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Default.Check, "Selected", tint = colors.onPrimary) }
+        } else {
+            DocIcon(doc.source, doc.kind, doc.status)
+        }
         Column(Modifier.weight(1f).padding(start = 16.dp, end = 8.dp)) {
             Text(
                 WebArticleExtractor.displayTitle(doc.title, doc.source),
@@ -719,7 +884,7 @@ private fun DocRow(
                     .semantics { contentDescription = if (playing) "Playing" else "Paused" },
             )
         }
-        if (onDelete != null) {
+        if (onDelete != null && selected == null) {
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
