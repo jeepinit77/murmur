@@ -173,12 +173,15 @@ class MlKitVoiceSource(context: Context, private val scope: CoroutineScope) : Pl
             SpeechSynthesizerRequest.QueueMode.QUEUE_FLUSH,
         )
         var started = 0L
+        val requested = SystemClock.elapsedRealtime()
         try {
             client.synthesize(request).collect { r ->
                 when (r) {
                     is SpeechSynthesizerResponse.StatusUpdate -> {
                         if (r.status == SpeechSynthesizerResponse.Status.START) {
                             started = SystemClock.elapsedRealtime()
+                            // Logged to help explain gaps in playback.
+                            if (started - requested > SLOW_START_MS) Log.w(TAG, "Sentence took ${started - requested} ms to start")
                             onStart()
                         }
                         if (r.status == SpeechSynthesizerResponse.Status.DONE && started > 0) {
@@ -237,7 +240,10 @@ class MlKitVoiceSource(context: Context, private val scope: CoroutineScope) : Pl
 
     private suspend fun load() {
         val list = mutableListOf<Voice>()
-        for (tag in LOCALES) {
+        // Languages with installed voices first, so the selected voice is listed within one lookup.
+        val installedPrefixes = _installed.value.map { it.substringAfter(':').substringBefore("-x-") }.toSet()
+        val ordered = LOCALES.sortedByDescending { it.lowercase(Locale.ROOT) in installedPrefixes }
+        for (tag in ordered) {
             val locale = Locale.forLanguageTag(tag)
             val found = runCatching { client.getSupportedVoices(locale) }
                 .onFailure { Log.w(TAG, "No Google voices for $tag", it) }
@@ -276,6 +282,8 @@ class MlKitVoiceSource(context: Context, private val scope: CoroutineScope) : Pl
                     sound = documented?.second.orEmpty(),
                 )
             }
+            // Published after each language: each lookup can take seconds with a weak signal.
+            _voices.value = list.toList()
         }
         _voices.value = list
     }
@@ -284,8 +292,16 @@ class MlKitVoiceSource(context: Context, private val scope: CoroutineScope) : Pl
         val engine = installedInEngine()
         val ready = mutableSetOf<String>()
         val notInEngine = mutableListOf<String>()
+        val before = _installed.value
         for ((voiceId, info) in infos) {
-            val status = runCatching { client.checkStatus(info) }.getOrDefault(FeatureStatus.UNAVAILABLE)
+            val status = runCatching { client.checkStatus(info) }
+                .onFailure { if (it is CancellationException) throw it else Log.w(TAG, "Status check failed for ${info.name}", it) }
+                .getOrNull()
+            // A failed check (no signal, for example) keeps what was known instead of dropping the voice.
+            if (status == null) {
+                if (voiceId in before) ready += voiceId
+                continue
+            }
             if (status != FeatureStatus.AVAILABLE) continue
             if (engine == null || info.name.lowercase(Locale.ROOT) in engine) ready += voiceId else notInEngine += info.name
         }
@@ -346,6 +362,7 @@ class MlKitVoiceSource(context: Context, private val scope: CoroutineScope) : Pl
         private const val KEY_REMOVED = "removed"
         private const val ENGINE = "com.google.android.tts"
         private const val ENGINE_TIMEOUT_MS = 5_000L
+        private const val SLOW_START_MS = 3_000L
         private const val NOT_INSTALLED_PACKAGE =
             "These voices aren't installed in Google's Speech Recognition & Synthesis app."
 

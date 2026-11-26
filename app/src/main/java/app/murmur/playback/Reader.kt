@@ -387,6 +387,7 @@ class Reader(
             // The selected voice may still be loading if the app just started (sharing, for example).
             voices.awaitSelected()
             val voice = voices.resolveFor(content.document.language) ?: voices.resolve()
+            Log.i(TAG, "Reading with ${voice?.id} (selected: ${settings.voice.value})")
             if (voice == null) {
                 showError("Download a voice first")
                 return@launch
@@ -639,6 +640,7 @@ class Reader(
     // ---- Audio focus / headphones --------------------------------------------------------
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        Log.i(TAG, "Audio focus change: $change")
         scope.launch {
             when (change) {
                 AudioManager.AUDIOFOCUS_LOSS -> pause()

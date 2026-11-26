@@ -62,7 +62,10 @@ class VoiceSources(
         val source = sources.firstOrNull { id.startsWith("${it.id}:") } ?: return
         if (source.loaded.value) return
         source.activate()
-        withTimeoutOrNull(SOURCE_LOAD_WAIT_MS) { source.loaded.first { it } }
+        // Done as soon as the voice is listed; the source publishes its list language by language.
+        withTimeoutOrNull(SOURCE_LOAD_WAIT_MS) {
+            combine(source.voices, source.loaded) { list, done -> done || list.any { it.id == id } }.first { it }
+        }
     }
 
     fun hasAnyInstalled(): Boolean = installed.value.isNotEmpty()
@@ -108,7 +111,10 @@ class VoiceSources(
     }
 
     private companion object {
-        /** How long playback waits for a slow voice source before using another voice. */
-        const val SOURCE_LOAD_WAIT_MS = 8_000L
+        /**
+         * How long playback waits for a slow voice source before using another voice. Google's
+         * voice list can take well over 8 seconds with a weak signal.
+         */
+        const val SOURCE_LOAD_WAIT_MS = 30_000L
     }
 }
