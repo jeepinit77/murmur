@@ -78,7 +78,7 @@ There's no crash reporting, which fits the no-tracking promise, but also no way 
 
 ### Also wanted for the first version
 These are described in their own sections:
-- Sort and select several items to delete (under Ideas → Library)
+- Sort (under Ideas → Library). Selecting several items is done (see Library management).
 - Bookmarks (under Ideas → Reader)
 - Quick Settings tile to read the clipboard (Sharing)
 - Word documents (Importing)
@@ -244,6 +244,17 @@ Open and share Word documents. Today .docx files can't be picked from the Add me
 
 ## Library
 
+### Library management — Done (not yet checked on the phone)
+- **Type filter**: a chip before All / Reading / Unread / Done opens a menu: All types, Web pages, PDFs, Books, Images, Shared text, Text files. Only types in the library are listed, and the chip is hidden while there's only one type.
+- **Select several**: long-press an item to start selecting; tap others to add or remove them. The top bar shows the count, Select all (everything the filters show), Mark as done or unread, Delete (with Undo) and, under More options, Add to Up next. Back or the X ends selecting.
+
+### More library management — Idea
+- Sort: date added, title, time left, last listened
+- Clear done items: delete everything marked done, optionally automatically after 30 days
+- Storage: how much space each item's kept original takes, with a way to remove originals but keep the text
+- Tags or folders
+- Duplicates: offer to remove items with the same title and text
+
 ### Mark as done, with a swipe — Planned
 Mark items in the library as done by swiping them, or from the item's menu.
 - **Swipe** an item in the library list to mark it as done. Swiping a done item marks it as not done.
@@ -326,7 +337,6 @@ Not planned yet. These need a decision before they move up.
 
 ### Library
 - Sort (date added, title, progress, length)
-- Select several items to delete
 - Tags or folders
 
 ### Reader
