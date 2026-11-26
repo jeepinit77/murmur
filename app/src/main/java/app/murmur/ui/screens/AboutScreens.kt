@@ -122,7 +122,7 @@ fun PrivacyScreen(onBack: () -> Unit) {
                 ),
                 if (google) {
                     Triple(
-                        "Google voices and table summaries",
+                        "Google voices, table summaries and scanned PDFs",
                         "These use Google's on-device ML Kit. Text stays on your phone, but ML Kit sends Google anonymous usage and diagnostic data.",
                         null,
                     )

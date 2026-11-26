@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import app.murmur.library.Importer
+import app.murmur.library.pageReader
 import app.murmur.library.Imports
 import app.murmur.library.PendingTableSummaries
 import app.murmur.notifications.NotificationInbox
@@ -111,7 +112,7 @@ class AppContainer(context: Context) {
     /** On-device table summaries; null in the foss build. */
     // Import machinery is created on first use rather than at every launch.
     val tableAi by lazy { tableAi(context, appScope) }
-    val importer by lazy { Importer(context, settings, tableAi) }
+    val importer by lazy { Importer(context, settings, tableAi, pageReader(context)) }
     val web by lazy { WebImporter(PageFetcher(http), WebViewRenderer(context), importer::readPdf, tableAi) }
     /** Site icons for library rows. */
     val siteIcons = SiteIcons(context, http, appScope)

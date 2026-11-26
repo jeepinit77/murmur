@@ -1,6 +1,10 @@
 package app.murmur.library
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import android.net.Uri
 import android.provider.OpenableColumns
 import app.murmur.text.Document
@@ -43,6 +47,8 @@ class Importer(
     private val context: Context,
     private val settings: Settings,
     private val tableAi: TableAi? = null,
+    /** Reads scanned pages; null in builds without text recognition. */
+    private val pageReader: PageReader? = null,
 ) {
 
     @Volatile private var pdfBoxReady = false
@@ -123,11 +129,51 @@ class Importer(
                 stripper.startPage = page
                 stripper.endPage = page
                 stripper.getText(pdf)
-            }
+            }.toMutableList()
+            val scanned = pages.indices.filter { i -> pages[i].count { it.isLetterOrDigit() } < MIN_PAGE_CHARS }
+            if (scanned.isNotEmpty() && pageReader != null) recognizePages(file, scanned, pages, pageReader)
             val title = pdf.documentInformation?.title?.takeIf { it.isNotBlank() } ?: name.substringBeforeLast('.')
             val doc = PdfTextCleaner.clean(title, pages)
-            if (doc.isEmpty) throw ImportException("This PDF has no text layer (it may be a scan)")
+            if (doc.isEmpty) {
+                throw ImportException(
+                    if (pageReader != null) "No text found in this PDF" else "This PDF has no text layer (it may be a scan)",
+                )
+            }
             return doc.copy(author = pdf.documentInformation?.author?.takeIf { it.isNotBlank() })
+        }
+    }
+
+    /**
+     * Fills in pages [indices] of [pages] by drawing each page and reading the text in it, for
+     * scanned PDFs (or scanned pages in an otherwise digital PDF).
+     */
+    private fun recognizePages(file: File, indices: List<Int>, pages: MutableList<String>, reader: PageReader) {
+        if (indices.size > MAX_SCANNED_PAGES) {
+            throw ImportException("This scanned PDF has too many pages to read (over $MAX_SCANNED_PAGES)")
+        }
+        val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val renderer = try {
+            PdfRenderer(fd)
+        } catch (e: Exception) {
+            fd.close()
+            return // Encrypted or unusual PDFs: keep whatever text was found.
+        }
+        renderer.use {
+            for (i in indices) {
+                if (i >= renderer.pageCount) break
+                renderer.openPage(i).use { page ->
+                    // About 200 dpi for a letter-size page: clear enough for small print.
+                    val scale = (OCR_WIDTH_PX.toFloat() / page.width).coerceAtMost(4f)
+                    val bitmap = Bitmap.createBitmap((page.width * scale).toInt(), (page.height * scale).toInt(), Bitmap.Config.ARGB_8888)
+                    try {
+                        bitmap.eraseColor(Color.WHITE)
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        pages[i] = reader.read(bitmap)
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+            }
         }
     }
 
@@ -189,6 +235,11 @@ class Importer(
     companion object {
         /** Larger text files are refused rather than risking running out of memory. */
         private const val MAX_TEXT_BYTES = 20_000_000
+        /** A page with fewer letters and digits than this is treated as scanned. */
+        private const val MIN_PAGE_CHARS = 20
+        /** Each scanned page takes about a second to read. */
+        private const val MAX_SCANNED_PAGES = 500
+        private const val OCR_WIDTH_PX = 1700
         const val KIND_TEXT = "text"
         const val KIND_WEB = "web"
         const val KIND_PDF = "pdf"

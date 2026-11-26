@@ -102,6 +102,7 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     "playImplementation"(libs.mlkit.genai.tts)
     "playImplementation"(libs.mlkit.genai.prompt)
+    "playImplementation"(libs.mlkit.text.recognition)
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
 }
