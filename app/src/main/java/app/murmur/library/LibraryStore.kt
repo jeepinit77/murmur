@@ -55,6 +55,8 @@ data class DocMeta(
     val siteName: String? = null,
     /** Has tables waiting to be summarized when the on-device model can run. */
     val pendingTables: Boolean = false,
+    /** File name of the imported PDF or image in the originals folder, for Open original. */
+    val original: String? = null,
 ) {
     val isWeb: Boolean get() = kind == Importer.KIND_WEB && source.startsWith("http")
 }
@@ -79,6 +81,8 @@ enum class DocStatus {
 class LibraryStore(context: Context, private val scope: CoroutineScope) {
     private val dir = File(context.filesDir, "library").apply { mkdirs() }
     private val indexFile = File(dir, "index.json")
+    /** Imported PDFs and images, kept for Open original. Left out of cloud backup (size). */
+    private val originals = File(context.filesDir, "originals")
     private val progressPrefs = context.getSharedPreferences("progress", Context.MODE_PRIVATE)
     private val finishedPrefs = context.getSharedPreferences("finished", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
@@ -265,11 +269,34 @@ class LibraryStore(context: Context, private val scope: CoroutineScope) {
         return _docs.value
     }
 
+    /** Stores [file] as the original of item [id], then deletes [file]. */
+    suspend fun setOriginal(id: String, file: File): DocMeta? = withContext(Dispatchers.IO) {
+        loaded.await()
+        mutex.withLock {
+            val old = _docs.value.firstOrNull { it.id == id } ?: return@withContext null
+            originals.mkdirs()
+            val name = id + "." + file.extension.ifBlank { "bin" }
+            val target = File(originals, name)
+            // Copied, not moved: a file moved from the cache would still count as cache storage.
+            file.copyTo(target, overwrite = true)
+            file.delete()
+            val meta = old.copy(original = name)
+            val list = _docs.value.map { if (it.id == id) meta else it }
+            writeIndex(list)
+            _docs.value = list
+            meta
+        }
+    }
+
+    /** The original file of [meta], if it was kept and still exists. */
+    fun originalFile(meta: DocMeta): File? = meta.original?.let { File(originals, it) }?.takeIf { it.exists() }
+
     fun delete(id: String) {
         scope.launch(Dispatchers.IO) {
             loaded.await()
             mutex.withLock {
                 File(dir, "$id.json").delete()
+                _docs.value.firstOrNull { it.id == id }?.original?.let { File(originals, it).delete() }
                 searchCache.remove(id)
                 val list = _docs.value.filterNot { it.id == id }
                 writeIndex(list)

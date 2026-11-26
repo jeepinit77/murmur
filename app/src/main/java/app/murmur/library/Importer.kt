@@ -3,6 +3,7 @@ package app.murmur.library
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.net.Uri
@@ -28,7 +29,13 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 
-data class Imported(val document: Document, val source: String, val kind: String)
+data class Imported(
+    val document: Document,
+    val source: String,
+    val kind: String,
+    /** A copy of the imported file (PDF or image) for Open original; the library keeps it. */
+    val original: File? = null,
+)
 
 class ImportException(
     message: String,
@@ -91,7 +98,12 @@ class Importer(
         return when {
             // Books and PDFs are parsed from a file of their own, not held in memory whole.
             mime == "application/pdf" || lower.endsWith(".pdf") ->
-                Imported(withTempFile(".pdf", ::copyTo) { readPdf(it, name) }, name, KIND_PDF)
+                keepingFile(".pdf", ::copyTo) { Imported(readPdf(it, name), name, KIND_PDF, original = it) }
+            mime.startsWith("image/") || IMAGE_EXTENSIONS.any { lower.endsWith(it) } -> {
+                val reader = pageReader ?: throw ImportException("Reading text in images isn't available in this version of Murmur")
+                val ext = IMAGE_EXTENSIONS.firstOrNull { lower.endsWith(it) } ?: ".${mime.substringAfter('/').ifBlank { "jpg" }}"
+                keepingFile(ext, ::copyTo) { Imported(readImage(it, name, reader), name, KIND_IMAGE, original = it) }
+            }
             mime == "application/epub+zip" || lower.endsWith(".epub") -> withTempFile(".epub", ::copyTo) { tmp ->
                 val doc = withTables { mode, tables -> EpubParser.parse(tmp, mode, tables) }
                 if (doc.isEmpty) throw ImportException("This book has no readable text (it may be DRM-protected)")
@@ -177,6 +189,46 @@ class Importer(
         }
     }
 
+    /** Recognizes the text in a photo or screenshot. */
+    private fun readImage(file: File, name: String, reader: PageReader): Document {
+        val bitmap = try {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                // ML Kit needs a bitmap it can read; large photos are scaled down to save memory.
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val longest = maxOf(info.size.width, info.size.height)
+                if (longest > MAX_IMAGE_PX) decoder.setTargetSampleSize(Integer.highestOneBit(longest / MAX_IMAGE_PX * 2 - 1).coerceAtLeast(1))
+            }
+        } catch (e: Exception) {
+            throw ImportException("Can't open this image")
+        }
+        val text = try {
+            reader.read(bitmap)
+        } finally {
+            bitmap.recycle()
+        }
+        val doc = PdfTextCleaner.clean(name.substringBeforeLast('.'), listOf(text))
+        if (doc.isEmpty) throw ImportException("No text found in this image")
+        return doc
+    }
+
+    /**
+     * Like [withTempFile], but the file is kept when [use] succeeds, for the library to store as
+     * the original. It's deleted if the import fails.
+     */
+    private inline fun <T> keepingFile(suffix: String, fill: (File) -> Unit, use: (File) -> T): T {
+        val file = File.createTempFile("import-", suffix, context.cacheDir)
+        try {
+            fill(file)
+            return use(file)
+        } catch (e: Throwable) {
+            file.delete()
+            throw e
+        }
+    }
+
+    /** True when images can be imported (the build has text recognition). */
+    val readsImages: Boolean get() = pageReader != null
+
     /** A file of its own in the cache, deleted afterward; concurrent imports never share one. */
     private inline fun <T> withTempFile(suffix: String, fill: (File) -> Unit, use: (File) -> T): T {
         val file = File.createTempFile("import-", suffix, context.cacheDir)
@@ -244,5 +296,9 @@ class Importer(
         const val KIND_WEB = "web"
         const val KIND_PDF = "pdf"
         const val KIND_EPUB = "epub"
+        const val KIND_IMAGE = "image"
+        private val IMAGE_EXTENSIONS = listOf(".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif", ".bmp")
+        /** Longest side of an image for text recognition; larger photos are scaled down. */
+        private const val MAX_IMAGE_PX = 3000
     }
 }

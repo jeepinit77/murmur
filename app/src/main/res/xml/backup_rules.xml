@@ -3,4 +3,5 @@
 <full-backup-content>
     <exclude domain="file" path="voices/" />
     <exclude domain="file" path="site-icons/" />
+    <exclude domain="file" path="originals/" />
 </full-backup-content>

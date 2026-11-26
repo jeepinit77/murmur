@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Files Murmur hands to other apps: the log attached to a feedback email. -->
+<!-- Files Murmur hands to other apps. -->
 <paths>
     <cache-path name="feedback" path="feedback/" />
+    <!-- Imported PDFs and images, for Open original. -->
+    <files-path name="originals" path="originals/" />
 </paths>

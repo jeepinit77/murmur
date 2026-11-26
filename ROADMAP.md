@@ -230,6 +230,12 @@ PDFs without a text layer, or with some scanned pages, are read with ML Kit text
 - Not yet: progress while a long scan is read (the import shows Preparing until it's done), and other scripts (Chinese, Japanese, Korean, Devanagari models exist).
 - The foss build has no text recognition; scanned PDFs show "This PDF has no text layer (it may be a scan)". Tesseract would work there but adds a lot to the app's size.
 
+### Images and original files — Done
+- **Images** (photos, screenshots) can be shared to Murmur or picked from Add, and their text is recognized and read (play build). Large photos are scaled to 3000 px on the longest side first.
+- **Original files**: imported PDFs and images are kept in `files/originals`, and **Open original** (item menu and reader menu) opens them in the phone's PDF viewer or gallery. Left out of cloud backup because of their size, and not included in library export. Deleted with the item.
+- PDFs imported before this change, and PDFs from web links, have no kept file (web links open the page instead).
+- Not yet: several images shared at once as one item (pages of a scanned letter, for example).
+
 ### Word documents (.docx) — Planned
 Open and share Word documents. Today .docx files can't be picked from the Add menu or shared to Murmur.
 - Read the text, headings (as chapters), lists and tables from the document. A .docx file is a zip of XML files, so this can use the existing XML and zip handling without adding a large library like Apache POI.

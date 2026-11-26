@@ -280,10 +280,12 @@ fun LibraryScreen(
                         onClick = { addMenu = false; dialog = "url" },
                     )
                     DropdownMenuItem(
-                        text = { Text("PDF, EPUB or text file") }, leadingIcon = { Icon(Icons.Default.Description, null) },
+                        text = { Text(if (c.importer.readsImages) "PDF, EPUB, text file or image" else "PDF, EPUB or text file") },
+                        leadingIcon = { Icon(Icons.Default.Description, null) },
                         onClick = {
                             addMenu = false
-                            picker.launch(arrayOf("application/pdf", "application/epub+zip", "text/plain", "text/html"))
+                            val types = arrayOf("application/pdf", "application/epub+zip", "text/plain", "text/html")
+                            picker.launch(if (c.importer.readsImages) types + "image/*" else types)
                         },
                     )
                 }
@@ -406,7 +408,7 @@ fun LibraryScreen(
                                     Imports.Outcome(outcome.meta, outcome.document, existing = true)
                                 }
                             },
-                            onOpenOriginal = { openInBrowser(context, doc.source) },
+                            onOpenOriginal = { openOriginal(context, doc) },
                             onSignIn = { context.startActivity(SiteSignInActivity.intent(context, doc.source, doc.id)) },
                             onSetFinished = { done -> c.library.setFinished(doc.id, done) },
                             onDelete = {
@@ -731,8 +733,10 @@ private fun DocRow(
                     if (doc.isWeb && doc.status == DocStatus.READY) {
                         DropdownMenuItem(text = { Text("Reload") }, onClick = { menu = false; onReload() })
                     }
-                    if (doc.source.startsWith("http")) {
+                    if (doc.source.startsWith("http") || doc.original != null) {
                         DropdownMenuItem(text = { Text("Open original") }, onClick = { menu = false; onOpenOriginal() })
+                    }
+                    if (doc.source.startsWith("http")) {
                         DropdownMenuItem(text = { Text("Sign in to site") }, onClick = { menu = false; onSignIn() })
                     }
                     DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete() })
@@ -773,6 +777,24 @@ private fun NotificationReadingCard(onSetUp: () -> Unit, onDismiss: () -> Unit) 
             IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "Dismiss") }
         }
     }
+}
+
+/** Opens the kept PDF or image in another app, or the web page an article came from. */
+fun openOriginal(context: Context, meta: DocMeta) {
+    val file = context.container.library.originalFile(meta)
+    if (file == null) {
+        if (meta.source.startsWith("http")) openInBrowser(context, meta.source)
+        else Toast.makeText(context, "The original file is no longer on this phone", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    val type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+    runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }.onFailure { Toast.makeText(context, "No app can open this file", Toast.LENGTH_SHORT).show() }
 }
 
 fun openInBrowser(context: Context, url: String) {

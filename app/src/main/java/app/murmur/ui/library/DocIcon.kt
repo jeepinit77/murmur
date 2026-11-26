@@ -21,6 +21,7 @@ import app.murmur.R
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MenuBook
@@ -82,6 +83,7 @@ fun DocIcon(source: String, kind: String, status: DocStatus, modifier: Modifier 
         status == DocStatus.FAILED -> Triple(Icons.Default.ErrorOutline, colors.errorContainer, colors.onErrorContainer)
         kind == Importer.KIND_PDF -> Triple(Icons.Default.PictureAsPdf, colors.primaryContainer, colors.onPrimaryContainer)
         kind == Importer.KIND_EPUB -> Triple(Icons.Default.MenuBook, colors.primaryContainer, colors.onPrimaryContainer)
+        kind == Importer.KIND_IMAGE -> Triple(Icons.Default.Image, colors.primaryContainer, colors.onPrimaryContainer)
         kind == Importer.KIND_WEB -> Triple(Icons.Default.Link, colors.primaryContainer, colors.onPrimaryContainer)
         else -> Triple(Icons.Default.Description, colors.primaryContainer, colors.onPrimaryContainer)
     }

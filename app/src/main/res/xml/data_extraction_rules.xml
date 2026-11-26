@@ -8,6 +8,8 @@
     <cloud-backup>
         <exclude domain="file" path="voices/" />
         <exclude domain="file" path="site-icons/" />
+        <!-- Imported PDFs and images can be large; the extracted text is backed up. -->
+        <exclude domain="file" path="originals/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="voices/" />

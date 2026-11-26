@@ -602,10 +602,16 @@ private fun ReaderScreenBody(
                                     })
                                 }
                             }
+                            if (meta != null && meta.original != null && !meta.source.startsWith("http")) {
+                                DropdownMenuItem(text = { Text("Open original") }, onClick = {
+                                    menuOpen = false
+                                    openOriginal(context, meta)
+                                })
+                            }
                             if (meta != null && meta.source.startsWith("http")) {
                                 DropdownMenuItem(text = { Text("Open original") }, onClick = {
                                     menuOpen = false
-                                    openInBrowser(context, meta.source)
+                                    openOriginal(context, meta)
                                 })
                                 if (meta.isWeb) {
                                     DropdownMenuItem(text = { Text("Reload") }, onClick = {

@@ -96,7 +96,8 @@ class Imports(
 
     suspend fun save(imported: Imported, urlKeys: List<String> = emptyList()): Outcome {
         val count = withContext(Dispatchers.Default) { SentenceSegmenter().segment(imported.document).size }
-        val meta = library.add(imported.document, imported.source, imported.kind, count, urlKeys)
+        val added = library.add(imported.document, imported.source, imported.kind, count, urlKeys)
+        val meta = imported.original?.let { library.setOriginal(added.id, it) } ?: added
         return Outcome(meta, imported.document, existing = false)
     }
 
