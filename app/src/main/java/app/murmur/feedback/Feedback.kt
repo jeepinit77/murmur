@@ -26,26 +26,54 @@ object Feedback {
             append(version).append('\n')
             append("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}\n")
         }
-        val log = logFile(context)
-        val email = Intent(Intent.ACTION_SEND).apply {
+        val subject = "$version feedback"
+        val log = logFile(context)?.let { FileProvider.getUriForFile(context, "${context.packageName}.files", it) }
+        // Email apps are the ones that handle mailto: links. A send with a selector would limit the
+        // choice to them too, but Android 16 refuses it when the app's compose screen differs.
+        val emailApps = context.packageManager
+            .queryIntentActivities(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")), 0)
+            .map { it.activityInfo.packageName }
+            .distinct()
+        fun withAttachment(pkg: String) = Intent(Intent.ACTION_SEND).apply {
+            setPackage(pkg)
             type = "text/plain"
             putExtra(Intent.EXTRA_EMAIL, arrayOf(ADDRESS))
-            putExtra(Intent.EXTRA_SUBJECT, "$version feedback")
+            putExtra(Intent.EXTRA_SUBJECT, subject)
             putExtra(Intent.EXTRA_TEXT, body)
             if (log != null) {
-                val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", log)
-                putExtra(Intent.EXTRA_STREAM, uri)
-                clipData = ClipData.newRawUri(null, uri)
+                putExtra(Intent.EXTRA_STREAM, log)
+                clipData = ClipData.newRawUri(null, log)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            // Only email apps, not every app that accepts text.
-            selector = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
         }
-        try {
-            context.startActivity(email)
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(context, "No email app found. Send feedback to $ADDRESS.", Toast.LENGTH_LONG).show()
+        val attempts = buildList {
+            val sends = emailApps.map(::withAttachment)
+                .filter { it.resolveActivity(context.packageManager) != null }
+            when (sends.size) {
+                0 -> Unit
+                1 -> add(sends[0])
+                else -> add(
+                    Intent.createChooser(sends[0], "Send feedback")
+                        .putExtra(Intent.EXTRA_INITIAL_INTENTS, sends.drop(1).toTypedArray()),
+                )
+            }
+            // Without the log, for email apps that can't take an attachment.
+            add(
+                Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")).apply {
+                    putExtra(Intent.EXTRA_EMAIL, arrayOf(ADDRESS))
+                    putExtra(Intent.EXTRA_SUBJECT, subject)
+                    putExtra(Intent.EXTRA_TEXT, body)
+                },
+            )
         }
+        for (intent in attempts) {
+            try {
+                context.startActivity(intent)
+                return
+            } catch (_: ActivityNotFoundException) {
+            }
+        }
+        Toast.makeText(context, "No email app found. Send feedback to $ADDRESS.", Toast.LENGTH_LONG).show()
     }
 
     /** Both playback log files, oldest first, copied into one file other apps can read. */
