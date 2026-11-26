@@ -18,7 +18,15 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.InputChipDefaults
+import androidx.compose.material3.InputChip
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material.icons.filled.Image
@@ -186,6 +194,7 @@ fun LibraryScreen(
     val finished by c.library.finished.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
     var typeFilter by rememberSaveable { mutableStateOf(TypeFilter.ALL) }
+    var filterPanel by rememberSaveable { mutableStateOf(false) }
     var sort by remember { mutableStateOf(LibrarySort.entries.firstOrNull { it.name == c.settings.librarySort } ?: LibrarySort.ADDED) }
     val lastListened by c.library.lastListened.collectAsStateWithLifecycle()
     // Ids of selected items; selection mode is on while any are selected.
@@ -325,9 +334,10 @@ fun LibraryScreen(
                     actions = {
                         if (docs.isNotEmpty()) IconButton(onClick = { searching = true }) { Icon(Icons.Default.Search, "Search") }
                         if (docs.size > 1) {
-                            SortButton(sort) {
-                                sort = it
-                                c.settings.librarySort = it.name
+                            IconButton(onClick = { filterPanel = true }) {
+                                BadgedBox(badge = { if (typeFilter != TypeFilter.ALL || sort != LibrarySort.ADDED) Badge() }) {
+                                    Icon(Icons.Default.Tune, "Filter and sort")
+                                }
                             }
                         }
                         IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings") }
@@ -448,7 +458,25 @@ fun LibraryScreen(
                 val types = remember(docs) { TypeFilter.entries.filter { t -> t == TypeFilter.ALL || docs.any { t.matches(it) } } }
                 // A type that no longer has any items (all deleted) falls back to all types.
                 if (typeFilter !in types) typeFilter = TypeFilter.ALL
-                FilterChips(filter, onChange = { filter = it }, typeFilter, types, onTypeChange = { typeFilter = it })
+                FilterChips(
+                    selected = filter,
+                    onChange = { filter = it },
+                    type = typeFilter,
+                    onTypeChange = { typeFilter = it },
+                )
+                if (filterPanel) {
+                    FilterPanel(
+                        type = typeFilter,
+                        types = types,
+                        sort = sort,
+                        onTypeChange = { typeFilter = it },
+                        onSortChange = {
+                            sort = it
+                            c.settings.librarySort = it.name
+                        },
+                        onDismiss = { filterPanel = false },
+                    )
+                }
                 val shown = sort.apply(
                     docs.filter { it.id !in pendingDeletes && typeFilter.matches(it) && filter.matches(it, progress[it.id] ?: 0, it.id in finished) },
                     progress, finished, lastListened,
@@ -612,42 +640,32 @@ fun SearchTopBar(
     )
 }
 
+/**
+ * The status chips (All, Reading, Unread, Done), which are switched often. The type and sort
+ * order are in the Filter panel (top bar); a chosen type also shows here as a chip with an X,
+ * so a filtered list never looks like missing items.
+ */
 @Composable
 private fun FilterChips(
     selected: LibraryFilter,
     onChange: (LibraryFilter) -> Unit,
     type: TypeFilter,
-    types: List<TypeFilter>,
     onTypeChange: (TypeFilter) -> Unit,
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Only when the library has more than one type of item.
-        if (types.size > 2) {
+        if (type != TypeFilter.ALL) {
             item {
-                var open by remember { mutableStateOf(false) }
-                Box {
-                    FilterChip(
-                        selected = type != TypeFilter.ALL,
-                        onClick = { open = true },
-                        label = { Text(type.label) },
-                        leadingIcon = { Icon(type.icon, null, Modifier.size(FilterChipDefaults.IconSize)) },
-                        trailingIcon = { Icon(Icons.Default.ArrowDropDown, "Type", Modifier.size(FilterChipDefaults.IconSize)) },
-                        shape = CircleShape,
-                    )
-                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                        types.forEach { t ->
-                            DropdownMenuItem(
-                                text = { Text(t.label) },
-                                leadingIcon = { Icon(t.icon, null) },
-                                trailingIcon = { if (t == type) Icon(Icons.Default.Check, "Selected") },
-                                onClick = { open = false; onTypeChange(t) },
-                            )
-                        }
-                    }
-                }
+                InputChip(
+                    selected = true,
+                    onClick = { onTypeChange(TypeFilter.ALL) },
+                    label = { Text(type.label) },
+                    leadingIcon = { Icon(type.icon, null, Modifier.size(InputChipDefaults.IconSize)) },
+                    trailingIcon = { Icon(Icons.Default.Close, "Remove filter", Modifier.size(InputChipDefaults.IconSize)) },
+                    shape = CircleShape,
+                )
             }
         }
         items(LibraryFilter.entries) { f ->
@@ -655,9 +673,71 @@ private fun FilterChips(
                 selected = selected == f,
                 onClick = { onChange(f) },
                 label = { Text(f.label) },
-                leadingIcon = { Icon(f.icon, null, Modifier.size(FilterChipDefaults.IconSize)) },
+                // No icons, so all four fit across the screen, even with large text.
                 shape = CircleShape,
             )
+        }
+    }
+}
+
+/** Bottom panel with the sort order and the type filter. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun FilterPanel(
+    type: TypeFilter,
+    types: List<TypeFilter>,
+    sort: LibrarySort,
+    onTypeChange: (TypeFilter) -> Unit,
+    onSortChange: (LibrarySort) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 24.dp, end = 16.dp, bottom = 24.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Filter and sort", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                if (type != TypeFilter.ALL || sort != LibrarySort.ADDED) {
+                    TextButton(onClick = {
+                        onTypeChange(TypeFilter.ALL)
+                        onSortChange(LibrarySort.ADDED)
+                    }) { Text("Reset") }
+                }
+            }
+            Text(
+                "Sort by", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LibrarySort.entries.forEach { s ->
+                    FilterChip(
+                        selected = s == sort,
+                        onClick = { onSortChange(s) },
+                        label = { Text(s.label) },
+                        leadingIcon = if (s == sort) {
+                            { Icon(Icons.Default.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
+                        } else {
+                            null
+                        },
+                        shape = CircleShape,
+                    )
+                }
+            }
+            if (types.size > 2) {
+                Text(
+                    "Type", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    types.forEach { t ->
+                        FilterChip(
+                            selected = t == type,
+                            onClick = { onTypeChange(t) },
+                            label = { Text(t.label) },
+                            leadingIcon = { Icon(t.icon, null, Modifier.size(FilterChipDefaults.IconSize)) },
+                            shape = CircleShape,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -711,23 +791,6 @@ private enum class LibrarySort(val label: String) {
         TIME_LEFT -> docs.sortedBy { d ->
             if (d.id in finished || d.wordCount <= 0 || d.segmentCount <= 0) Double.MAX_VALUE
             else d.wordCount * (1.0 - (progress[d.id] ?: 0).toDouble() / d.segmentCount)
-        }
-    }
-}
-
-@Composable
-private fun SortButton(sort: LibrarySort, onChange: (LibrarySort) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Sort") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            LibrarySort.entries.forEach { s ->
-                DropdownMenuItem(
-                    text = { Text(s.label) },
-                    trailingIcon = { if (s == sort) Icon(Icons.Default.Check, "Selected") },
-                    onClick = { open = false; onChange(s) },
-                )
-            }
         }
     }
 }
