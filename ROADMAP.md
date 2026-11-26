@@ -245,8 +245,8 @@ Open and share Word documents. Today .docx files can't be picked from the Add me
 ## Library
 
 ### Library management — Done (not yet checked on the phone)
-- **Filter and sort panel**: the Filter button in the top bar (with a dot when anything isn't the default) opens a bottom panel with **Sort by** (Date added, newest first, the default; Last listened; Title, A–Z ignoring case, accents and leading quotes; Time left, shortest first with done items last) and **Type** (All types, Web pages, PDFs, Books, Images, Shared text, Text files; only types in the library are listed), plus Reset. The sort is remembered. Last listened is recorded from this version on.
-- The row below keeps only All / Reading / Unread / Done, without icons so they fit with large text. A chosen type shows at the start of the row as a chip with an X.
+- **Filter and sort panel**: the Filter button in the top bar (with a dot when anything isn't the default) opens a bottom panel with **Status** (All, Reading, Unread, Done), **Sort by** (Date added, newest first, the default; Last listened; Title, A–Z ignoring case, accents and leading quotes; Time left, shortest first with done items last) and **Type** (All types, Web pages, PDFs, Books, Images, Shared text, Text files; only types in the library are listed), plus Reset. The sort is remembered. Last listened is recorded from this version on.
+- The row below has just **Reading** and **Unread**, as toggles: tapping the active one shows everything again. Filters chosen in the panel (Done, a type) show at the start of the row as chips with an X.
 - **Select several**: long-press an item to start selecting; tap others to add or remove them. The top bar shows the count, Select all (everything the filters show), Mark as done or unread, Delete (with Undo) and, under More options, Add to Up next. Back or the X ends selecting.
 
 ### More library management — Idea

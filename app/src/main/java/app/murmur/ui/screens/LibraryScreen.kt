@@ -466,6 +466,8 @@ fun LibraryScreen(
                 )
                 if (filterPanel) {
                     FilterPanel(
+                        status = filter,
+                        onStatusChange = { filter = it },
                         type = typeFilter,
                         types = types,
                         sort = sort,
@@ -641,9 +643,9 @@ fun SearchTopBar(
 }
 
 /**
- * The status chips (All, Reading, Unread, Done), which are switched often. The type and sort
- * order are in the Filter panel (top bar); a chosen type also shows here as a chip with an X,
- * so a filtered list never looks like missing items.
+ * Reading and Unread, the filters switched most often, as toggles: tapping the active one shows
+ * everything again. All and Done are in the Filter panel. Filters chosen there (Done, a type)
+ * also show here as chips with an X, so a filtered list never looks like missing items.
  */
 @Composable
 private fun FilterChips(
@@ -657,33 +659,42 @@ private fun FilterChips(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (type != TypeFilter.ALL) {
-            item {
-                InputChip(
-                    selected = true,
-                    onClick = { onTypeChange(TypeFilter.ALL) },
-                    label = { Text(type.label) },
-                    leadingIcon = { Icon(type.icon, null, Modifier.size(InputChipDefaults.IconSize)) },
-                    trailingIcon = { Icon(Icons.Default.Close, "Remove filter", Modifier.size(InputChipDefaults.IconSize)) },
-                    shape = CircleShape,
-                )
-            }
+            item { RemovableChip(type.label, type.icon) { onTypeChange(TypeFilter.ALL) } }
         }
-        items(LibraryFilter.entries) { f ->
+        if (selected == LibraryFilter.DONE) {
+            item { RemovableChip(LibraryFilter.DONE.label, LibraryFilter.DONE.icon) { onChange(LibraryFilter.ALL) } }
+        }
+        items(listOf(LibraryFilter.READING, LibraryFilter.UNREAD)) { f ->
             FilterChip(
                 selected = selected == f,
-                onClick = { onChange(f) },
+                onClick = { onChange(if (selected == f) LibraryFilter.ALL else f) },
                 label = { Text(f.label) },
-                // No icons, so all four fit across the screen, even with large text.
+                leadingIcon = { Icon(f.icon, null, Modifier.size(FilterChipDefaults.IconSize)) },
                 shape = CircleShape,
             )
         }
     }
 }
 
-/** Bottom panel with the sort order and the type filter. */
+/** An active filter set in the Filter panel; tapping it removes the filter. */
+@Composable
+private fun RemovableChip(label: String, icon: ImageVector, onRemove: () -> Unit) {
+    InputChip(
+        selected = true,
+        onClick = onRemove,
+        label = { Text(label) },
+        leadingIcon = { Icon(icon, null, Modifier.size(InputChipDefaults.IconSize)) },
+        trailingIcon = { Icon(Icons.Default.Close, "Remove filter", Modifier.size(InputChipDefaults.IconSize)) },
+        shape = CircleShape,
+    )
+}
+
+/** Bottom panel with the status and type filters and the sort order. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun FilterPanel(
+    status: LibraryFilter,
+    onStatusChange: (LibraryFilter) -> Unit,
     type: TypeFilter,
     types: List<TypeFilter>,
     sort: LibrarySort,
@@ -695,11 +706,27 @@ private fun FilterPanel(
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 24.dp, end = 16.dp, bottom = 24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Filter and sort", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                if (type != TypeFilter.ALL || sort != LibrarySort.ADDED) {
+                if (status != LibraryFilter.ALL || type != TypeFilter.ALL || sort != LibrarySort.ADDED) {
                     TextButton(onClick = {
+                        onStatusChange(LibraryFilter.ALL)
                         onTypeChange(TypeFilter.ALL)
                         onSortChange(LibrarySort.ADDED)
                     }) { Text("Reset") }
+                }
+            }
+            Text(
+                "Status", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LibraryFilter.entries.forEach { f ->
+                    FilterChip(
+                        selected = f == status,
+                        onClick = { onStatusChange(f) },
+                        label = { Text(f.label) },
+                        leadingIcon = { Icon(f.icon, null, Modifier.size(FilterChipDefaults.IconSize)) },
+                        shape = CircleShape,
+                    )
                 }
             }
             Text(
