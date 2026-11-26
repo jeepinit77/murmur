@@ -13,7 +13,7 @@ A full pass over the code (playback, notifications, sharing, importing, library,
 
 **Still open**
 - **Release signing key.** Release builds are still signed with the debug key (see below). Needs a key you create and keep.
-- **Source code link and Send feedback.** The About page has no source link (open-sourcing is undecided) and no feedback option (needs a destination).
+- **Source code link.** The About page has no source link (open-sourcing is undecided). Send feedback is done.
 - **Privacy policy for the Play listing.** The in-app Privacy page exists; Play also needs it at a public web address.
 - **"Read aloud with Murmur"** doesn't appear in Chrome's text selection menu (cause unknown).
 - **Voice checksums**: the catalog has none, so a corrupted download is only caught when unpacking fails.
@@ -64,10 +64,11 @@ Today it's one paragraph ([SettingsScreen.kt](app/src/main/java/app/murmur/ui/sc
 ### Privacy policy — Planned
 Required for the Play Store, especially with notification access and internet access. Short, since nothing leaves the phone: what's fetched (web pages, site icons, voice downloads) and that notification text is kept in memory only.
 
-### Send feedback — Planned
+### Send feedback — Done
 There's no crash reporting, which fits the no-tracking promise, but also no way to report a problem.
-- **Send feedback** in About: opens an email or GitHub issue with the app version, Android version, phone model and selected voice filled in
-- Optionally, **Copy diagnostic info** with recent errors, so a problem can be reported without sending anything automatically
+- **Send feedback** in About opens an email to jumblemint@gmail.com with the app version in the subject, the phone model and Android version in the body, and the playback log attached (voices used, play, pause and audio focus times; not what was read). Nothing is sent until the user sends it. Described on the Privacy page.
+- The playback log is `files/logs/playback.log` (two 512 KB files kept), also readable with `adb shell run-as app.murmur cat files/logs/playback.log`.
+- Once the source is public, a GitHub Issues link could sit beside it for people with GitHub accounts.
 
 ### Test before release — Planned
 - Notification reading on a phone (see Notification reading below)

@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import app.murmur.feedback.Feedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -426,6 +427,10 @@ private fun AboutSettings(onWelcome: () -> Unit, onAboutPage: (String) -> Unit) 
         }
         SectionDivider(start = 14.dp)
         NavigationRow("Welcome tour", description = "Choosing a voice, adding things to read, and what else Murmur does", onClick = onWelcome)
+    }
+    val context = LocalContext.current
+    SettingsGroup {
+        NavigationRow("Send feedback", description = "Email the developer. The playback log is attached.") { Feedback.send(context) }
     }
     SettingsGroup {
         NavigationRow("Privacy", description = "What stays on your phone and what Murmur downloads") { onAboutPage(ABOUT_PRIVACY) }

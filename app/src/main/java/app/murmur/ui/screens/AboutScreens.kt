@@ -129,6 +129,11 @@ fun PrivacyScreen(onBack: () -> Unit) {
                 } else {
                     null
                 },
+                Triple(
+                    "Send feedback",
+                    "Opens an email to the developer with Murmur's version, your phone model and Android version, and a log of recent playback: which voice was used and when playback started and paused. It doesn't include what was read. Nothing is sent until you send the email.",
+                    null,
+                ),
                 Triple("No accounts, ads or tracking", "Murmur has no accounts, ads or analytics.", null),
             ),
         )
