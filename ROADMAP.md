@@ -78,7 +78,7 @@ There's no crash reporting, which fits the no-tracking promise, but also no way 
 
 ### Also wanted for the first version
 These are described in their own sections:
-- Sort (under Ideas → Library). Selecting several items is done (see Library management).
+- Sort and selecting several items are done (see Library management).
 - Bookmarks (under Ideas → Reader)
 - Quick Settings tile to read the clipboard (Sharing)
 - Word documents (Importing)
@@ -246,10 +246,10 @@ Open and share Word documents. Today .docx files can't be picked from the Add me
 
 ### Library management — Done (not yet checked on the phone)
 - **Type filter**: a chip before All / Reading / Unread / Done opens a menu: All types, Web pages, PDFs, Books, Images, Shared text, Text files. Only types in the library are listed, and the chip is hidden while there's only one type.
+- **Sort** (button in the top bar, remembered): Date added (newest first, the default), Last listened (most recent first), Title (A–Z, ignoring case, accents and leading quotes), Time left (shortest first; done items last). Last listened is recorded from this version on, so older items count as not listened to until they're played again.
 - **Select several**: long-press an item to start selecting; tap others to add or remove them. The top bar shows the count, Select all (everything the filters show), Mark as done or unread, Delete (with Undo) and, under More options, Add to Up next. Back or the X ends selecting.
 
 ### More library management — Idea
-- Sort: date added, title, time left, last listened
 - Clear done items: delete everything marked done, optionally automatically after 30 days
 - Storage: how much space each item's kept original takes, with a way to remove originals but keep the text
 - Tags or folders
@@ -336,7 +336,6 @@ Search the text of every saved document.
 Not planned yet. These need a decision before they move up.
 
 ### Library
-- Sort (date added, title, progress, length)
 - Tags or folders
 
 ### Reader

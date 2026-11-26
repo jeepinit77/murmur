@@ -85,6 +85,7 @@ class LibraryStore(context: Context, private val scope: CoroutineScope) {
     private val originals = File(context.filesDir, "originals")
     private val progressPrefs = context.getSharedPreferences("progress", Context.MODE_PRIVATE)
     private val finishedPrefs = context.getSharedPreferences("finished", Context.MODE_PRIVATE)
+    private val listenedPrefs = context.getSharedPreferences("last_listened", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
     private val loaded = CompletableDeferred<Unit>()
@@ -101,6 +102,10 @@ class LibraryStore(context: Context, private val scope: CoroutineScope) {
     /** Items listened to the end, or marked as done. */
     val finished: StateFlow<Set<String>> = _finished.asStateFlow()
 
+    private val _lastListened = MutableStateFlow<Map<String, Long>>(emptyMap())
+    /** When each item was last listened to (milliseconds); missing for items not listened to since this was added. */
+    val lastListened: StateFlow<Map<String, Long>> = _lastListened.asStateFlow()
+
     /** Index entries this version can't read (for example from a newer version); written back unchanged. */
     private var unreadableItems: List<JsonElement> = emptyList()
 
@@ -110,6 +115,7 @@ class LibraryStore(context: Context, private val scope: CoroutineScope) {
                 val list = readIndex()
                 _docs.value = list.sortedByDescending { it.addedAt }
                 _progress.value = list.associate { it.id to progressPrefs.getInt(it.id, 0) }
+                _lastListened.value = list.mapNotNull { m -> listenedPrefs.getLong(m.id, 0L).takeIf { it > 0 }?.let { m.id to it } }.toMap()
                 _finished.value = list.mapTo(mutableSetOf()) { it.id }.filterTo(mutableSetOf()) { finishedPrefs.getBoolean(it, false) }
             } catch (e: Exception) {
                 Log.e(TAG, "Couldn't load the library", e)
@@ -304,6 +310,8 @@ class LibraryStore(context: Context, private val scope: CoroutineScope) {
                 progressPrefs.edit { remove(id) }
                 _progress.value = _progress.value - id
                 finishedPrefs.edit { remove(id) }
+                listenedPrefs.edit { remove(id) }
+                _lastListened.value = _lastListened.value - id
                 _finished.value = _finished.value - id
             }
         }
@@ -314,6 +322,9 @@ class LibraryStore(context: Context, private val scope: CoroutineScope) {
     fun setProgress(id: String, segmentIndex: Int) {
         _progress.value = _progress.value + (id to segmentIndex)
         progressPrefs.edit { putInt(id, segmentIndex) }
+        val now = System.currentTimeMillis()
+        _lastListened.value = _lastListened.value + (id to now)
+        listenedPrefs.edit { putLong(id, now) }
         // Listening to a finished item again moves it back to Reading.
         if (segmentIndex > 0 && id in _finished.value) setFinished(id, false)
     }

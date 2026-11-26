@@ -18,6 +18,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material.icons.filled.Image
@@ -185,6 +186,8 @@ fun LibraryScreen(
     val finished by c.library.finished.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
     var typeFilter by rememberSaveable { mutableStateOf(TypeFilter.ALL) }
+    var sort by remember { mutableStateOf(LibrarySort.entries.firstOrNull { it.name == c.settings.librarySort } ?: LibrarySort.ADDED) }
+    val lastListened by c.library.lastListened.collectAsStateWithLifecycle()
     // Ids of selected items; selection mode is on while any are selected.
     var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val selecting = selected.isNotEmpty()
@@ -321,6 +324,12 @@ fun LibraryScreen(
                     scrollBehavior = scrollBehavior,
                     actions = {
                         if (docs.isNotEmpty()) IconButton(onClick = { searching = true }) { Icon(Icons.Default.Search, "Search") }
+                        if (docs.size > 1) {
+                            SortButton(sort) {
+                                sort = it
+                                c.settings.librarySort = it.name
+                            }
+                        }
                         IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings") }
                     },
                 )
@@ -440,7 +449,10 @@ fun LibraryScreen(
                 // A type that no longer has any items (all deleted) falls back to all types.
                 if (typeFilter !in types) typeFilter = TypeFilter.ALL
                 FilterChips(filter, onChange = { filter = it }, typeFilter, types, onTypeChange = { typeFilter = it })
-                val shown = docs.filter { it.id !in pendingDeletes && typeFilter.matches(it) && filter.matches(it, progress[it.id] ?: 0, it.id in finished) }
+                val shown = sort.apply(
+                    docs.filter { it.id !in pendingDeletes && typeFilter.matches(it) && filter.matches(it, progress[it.id] ?: 0, it.id in finished) },
+                    progress, finished, lastListened,
+                )
                 if (shown.isEmpty()) {
                     Text(
                         filter.emptyText, style = MaterialTheme.typography.bodyLarge,
@@ -683,6 +695,43 @@ private fun EmptyLibrary() {
 }
 
 /** How the library list is narrowed down by the chips under the top bar. */
+/** Library order. The list from the library is newest first. */
+private enum class LibrarySort(val label: String) {
+    ADDED("Date added"), LISTENED("Last listened"), TITLE("Title"), TIME_LEFT("Time left");
+
+    fun apply(docs: List<DocMeta>, progress: Map<String, Int>, finished: Set<String>, listened: Map<String, Long>): List<DocMeta> = when (this) {
+        ADDED -> docs
+        // Items not listened to yet follow, newest first.
+        LISTENED -> docs.sortedByDescending { listened[it.id] ?: 0L }
+        TITLE -> {
+            val collator = java.text.Collator.getInstance().apply { strength = java.text.Collator.PRIMARY }
+            docs.sortedWith(compareBy(collator) { WebArticleExtractor.displayTitle(it.title, it.source).trimStart('"', '“', '\'', '‘') })
+        }
+        // Shortest first; done items and items not yet counted go last.
+        TIME_LEFT -> docs.sortedBy { d ->
+            if (d.id in finished || d.wordCount <= 0 || d.segmentCount <= 0) Double.MAX_VALUE
+            else d.wordCount * (1.0 - (progress[d.id] ?: 0).toDouble() / d.segmentCount)
+        }
+    }
+}
+
+@Composable
+private fun SortButton(sort: LibrarySort, onChange: (LibrarySort) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Sort") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            LibrarySort.entries.forEach { s ->
+                DropdownMenuItem(
+                    text = { Text(s.label) },
+                    trailingIcon = { if (s == sort) Icon(Icons.Default.Check, "Selected") },
+                    onClick = { open = false; onChange(s) },
+                )
+            }
+        }
+    }
+}
+
 /** What kind of item: web page, PDF, book, image, shared text or text file. */
 private enum class TypeFilter(val label: String) {
     ALL("All types"), WEB("Web pages"), PDF("PDFs"), BOOK("Books"), IMAGE("Images"), SHARED("Shared text"), FILE("Text files");

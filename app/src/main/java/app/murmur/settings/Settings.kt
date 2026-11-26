@@ -339,6 +339,11 @@ class Settings(context: Context) {
     }
 
     /** Clipboard links the user dismissed in the library, by URL key. */
+    /** The library's sort order, by name (see LibrarySort); null for the default. */
+    var librarySort: String?
+        get() = prefs.getString(KEY_LIBRARY_SORT, null)
+        set(value) = prefs.edit { putString(KEY_LIBRARY_SORT, value) }
+
     var dismissedClipboardKey: String?
         get() = prefs.getString(KEY_CLIPBOARD_DISMISSED, null)
         set(value) = prefs.edit { putString(KEY_CLIPBOARD_DISMISSED, value) }
@@ -394,6 +399,7 @@ class Settings(context: Context) {
         const val MIN_SPEED = 0.5f
         const val MAX_SPEED = 3.0f
         private const val KEY_VOICE = "voice"
+        private const val KEY_LIBRARY_SORT = "library_sort"
         private const val KEY_SPEED = "speed"
         private const val KEY_PARA_PAUSE = "paragraph_pause"
         private const val KEY_SHARE_MODE = "share_mode"
