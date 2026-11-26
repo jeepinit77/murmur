@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.util.Log
+import app.murmur.playback.PlaybackLog
 import androidx.core.content.edit
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
@@ -87,12 +88,14 @@ class MlKitVoiceSource(context: Context, private val scope: CoroutineScope) : Pl
         if (!activated.compareAndSet(false, true)) return
         scope.launch(Dispatchers.Default) {
             try {
+                val start = SystemClock.elapsedRealtime()
                 load()
+                PlaybackLog.i(TAG, "Voice list loaded in ${SystemClock.elapsedRealtime() - start} ms")
                 refreshStatus()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                Log.w(TAG, "Google voices unavailable", e)
+                PlaybackLog.w(TAG, "Google voices unavailable", e)
             } finally {
                 _loaded.value = true
             }
@@ -157,7 +160,7 @@ class MlKitVoiceSource(context: Context, private val scope: CoroutineScope) : Pl
     override fun refresh() {
         if (!activated.get()) return
         scope.launch {
-            runCatching { refreshStatus() }.onFailure { if (it is CancellationException) throw it else Log.w(TAG, "Status check failed", it) }
+            runCatching { refreshStatus() }.onFailure { if (it is CancellationException) throw it else PlaybackLog.w(TAG, "Status check failed", it) }
         }
     }
 
@@ -181,7 +184,7 @@ class MlKitVoiceSource(context: Context, private val scope: CoroutineScope) : Pl
                         if (r.status == SpeechSynthesizerResponse.Status.START) {
                             started = SystemClock.elapsedRealtime()
                             // Logged to help explain gaps in playback.
-                            if (started - requested > SLOW_START_MS) Log.w(TAG, "Sentence took ${started - requested} ms to start")
+                            if (started - requested > SLOW_START_MS) PlaybackLog.w(TAG, "Sentence took ${started - requested} ms to start")
                             onStart()
                         }
                         if (r.status == SpeechSynthesizerResponse.Status.DONE && started > 0) {
@@ -190,6 +193,7 @@ class MlKitVoiceSource(context: Context, private val scope: CoroutineScope) : Pl
                         }
                     }
                     is SpeechSynthesizerResponse.Error -> {
+                        PlaybackLog.w(TAG, "Google voice error ${r.errorCode}")
                         // The voice was removed or never installed: stop listing it as ready.
                         if (r.errorCode == TextToSpeech.ERROR_NOT_INSTALLED_YET) scope.launch { refreshStatus() }
                         throw errorFor(r.errorCode, null)
@@ -295,7 +299,7 @@ class MlKitVoiceSource(context: Context, private val scope: CoroutineScope) : Pl
         val before = _installed.value
         for ((voiceId, info) in infos) {
             val status = runCatching { client.checkStatus(info) }
-                .onFailure { if (it is CancellationException) throw it else Log.w(TAG, "Status check failed for ${info.name}", it) }
+                .onFailure { if (it is CancellationException) throw it else PlaybackLog.w(TAG, "Status check failed for ${info.name}", it) }
                 .getOrNull()
             // A failed check (no signal, for example) keeps what was known instead of dropping the voice.
             if (status == null) {

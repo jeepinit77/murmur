@@ -16,6 +16,7 @@ import app.murmur.web.WebImporter
 import app.murmur.web.tableAi
 import app.murmur.web.WebViewRenderer
 import app.murmur.library.LibraryStore
+import app.murmur.playback.PlaybackLog
 import app.murmur.playback.Reader
 import app.murmur.playback.SoundCues
 import app.murmur.settings.Settings
@@ -38,6 +39,7 @@ class MurmurApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        PlaybackLog.init(this)
         container = AppContainer(this)
         createChannels()
         // A call to the system that can be slow while the phone is busy; not needed for startup.

@@ -270,6 +270,7 @@ class Reader(
 
     fun play() {
         val content = _content.value ?: return
+        PlaybackLog.i(TAG, "Play ${content.docId} at sentence ${_state.value.currentIndex}")
         // A notification read while nothing of Murmur's was playing borrows the audio only briefly,
         // so music or a podcast in another app pauses and then resumes by itself.
         val transient = isEphemeral(content.docId) && resumeAfter?.play != true
@@ -283,6 +284,11 @@ class Reader(
     }
 
     fun pause() {
+        // Where it was called from says why (focus loss, headphones unplugged, controls, sleep timer).
+        if (_state.value.playWhenReady) {
+            val caller = Throwable().stackTrace.getOrNull(1)
+            PlaybackLog.i(TAG, "Pause from ${caller?.fileName}:${caller?.lineNumber}")
+        }
         if (_state.value.playWhenReady) stoppedAt = SystemClock.elapsedRealtime()
         _state.update { it.copy(playWhenReady = false, buffering = false) }
         stopAudio()
@@ -387,7 +393,7 @@ class Reader(
             // The selected voice may still be loading if the app just started (sharing, for example).
             voices.awaitSelected()
             val voice = voices.resolveFor(content.document.language) ?: voices.resolve()
-            Log.i(TAG, "Reading with ${voice?.id} (selected: ${settings.voice.value})")
+            PlaybackLog.i(TAG, "Reading with ${voice?.id} (selected: ${settings.voice.value})")
             if (voice == null) {
                 showError("Download a voice first")
                 return@launch
@@ -402,7 +408,7 @@ class Reader(
                 throw e
             } catch (e: Throwable) {
                 if (!coroutineContext.isActive) return@launch
-                Log.e(TAG, "Playback failed", e)
+                PlaybackLog.e(TAG, "Playback failed", e)
                 showError(e.message ?: "Speech failed")
             }
         }
@@ -508,7 +514,7 @@ class Reader(
                 return
             } catch (e: TransientSpeechException) {
                 if (attempt >= RETRY_DELAYS_MS.size) throw e
-                Log.w(TAG, "Speech failed, trying again: ${e.message}")
+                PlaybackLog.w(TAG, "Speech failed, trying again: ${e.message}")
                 delay(RETRY_DELAYS_MS[attempt++])
             }
         }
@@ -639,8 +645,16 @@ class Reader(
 
     // ---- Audio focus / headphones --------------------------------------------------------
 
+    private fun focusName(change: Int) = when (change) {
+        AudioManager.AUDIOFOCUS_GAIN -> "gain"
+        AudioManager.AUDIOFOCUS_LOSS -> "loss"
+        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> "brief loss"
+        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> "brief loss (can duck)"
+        else -> change.toString()
+    }
+
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        Log.i(TAG, "Audio focus change: $change")
+        PlaybackLog.i(TAG, "Audio focus change: ${focusName(change)}")
         scope.launch {
             when (change) {
                 AudioManager.AUDIOFOCUS_LOSS -> pause()
