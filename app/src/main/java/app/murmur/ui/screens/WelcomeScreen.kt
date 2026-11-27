@@ -480,9 +480,6 @@ private fun AddPage() {
 /** The defaults that most change what's read, each with its current value; tapping one changes it. */
 @Composable
 private fun DefaultsPage() {
-    val c = LocalContext.current.container
-    val captions by c.settings.readCaptions.collectAsStateWithLifecycle()
-    val intro by c.settings.spokenIntro.collectAsStateWithLifecycle()
     PageColumn {
         IconBadge(Icons.Outlined.Tune)
         PageTitle("Reading defaults", "Tap a setting to change it. You can also find these later in Settings.")
@@ -490,10 +487,12 @@ private fun DefaultsPage() {
             TablesSetting()
             SectionDivider(start = 14.dp)
             CodeBlocksSetting()
+        }
+        GlassCard {
+            SettingsSubheading("Web pages")
+            ImageCaptionsSetting()
             SectionDivider(start = 14.dp)
-            SwitchRow("Read image captions", null, captions, c.settings::setReadCaptions)
-            SectionDivider(start = 14.dp)
-            SwitchRow("Read title and author first", null, intro, c.settings::setSpokenIntro)
+            ArticleIntroSetting()
         }
         GlassCard { ShareWhilePlayingSetting() }
     }

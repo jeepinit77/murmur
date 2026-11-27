@@ -251,8 +251,6 @@ private fun ReadingSettings() {
     val context = LocalContext.current
     val c = context.container
     val headings by c.settings.headingsAsChapters.collectAsStateWithLifecycle()
-    val intro by c.settings.spokenIntro.collectAsStateWithLifecycle()
-    val captions by c.settings.readCaptions.collectAsStateWithLifecycle()
     var confirmClear by remember { mutableStateOf(false) }
 
     if (confirmClear) {
@@ -285,19 +283,9 @@ private fun ReadingSettings() {
             onChange = c.settings::setHeadingsAsChapters,
         )
         SectionDivider(start = 14.dp)
-        SwitchRow(
-            title = "Read title and author first",
-            description = "After the title, read the subtitle, author, site name and publish date.",
-            checked = intro,
-            onChange = c.settings::setSpokenIntro,
-        )
+        ArticleIntroSetting()
         SectionDivider(start = 14.dp)
-        SwitchRow(
-            title = "Read image captions",
-            description = "Read figure captions and image descriptions.",
-            checked = captions,
-            onChange = c.settings::setReadCaptions,
-        )
+        ImageCaptionsSetting()
         SectionDivider(start = 14.dp)
         CodeBlocksSetting()
     }
@@ -327,6 +315,32 @@ internal fun ShareWhilePlayingSetting() {
     )
 }
 
+/** Web pages: the subtitle, author, site and date after the title. In Settings › Reading and the welcome tour. */
+@Composable
+internal fun ArticleIntroSetting() {
+    val c = LocalContext.current.container
+    val intro by c.settings.spokenIntro.collectAsStateWithLifecycle()
+    SwitchRow(
+        title = "Read author and date",
+        description = "After the title, also read the subtitle, author, site name and publish date. The title is always read.",
+        checked = intro,
+        onChange = c.settings::setSpokenIntro,
+    )
+}
+
+/** Web pages: photo captions and image descriptions. In Settings › Reading and the welcome tour. */
+@Composable
+internal fun ImageCaptionsSetting() {
+    val c = LocalContext.current.container
+    val captions by c.settings.readCaptions.collectAsStateWithLifecycle()
+    SwitchRow(
+        title = "Read image captions",
+        description = "Read each photo's caption or description, starting with “Image:”.",
+        checked = captions,
+        onChange = c.settings::setReadCaptions,
+    )
+}
+
 /** The Code blocks setting, in Settings › Reading and on the welcome tour's defaults page. */
 @Composable
 internal fun CodeBlocksSetting() {
@@ -335,7 +349,7 @@ internal fun CodeBlocksSetting() {
     ChoiceRow(
         title = "Code blocks",
         choices = listOf(
-            Choice(CodeMode.SKIP, "Skip"),
+            Choice(CodeMode.SKIP, "Skip", description = "Left out. Nothing is read in its place."),
             Choice(CodeMode.NOTICE, "Say “${ExtractOptions.CODE_NOTICE}”"),
             Choice(CodeMode.READ, "Read line by line"),
         ),
@@ -371,7 +385,7 @@ internal fun TablesSetting() {
         ChoiceRow(
             title = "Tables",
             choices = listOfNotNull(
-                Choice(TableMode.SKIP, "Skip"),
+                Choice(TableMode.SKIP, "Skip", description = "Left out. Nothing is read in its place."),
                 Choice(TableMode.READ, "Read row by row"),
                 // Left out on phones that can't run Gemini Nano, rather than shown as unavailable.
                 tableAi?.takeIf { aiStatus != TableAiStatus.UNSUPPORTED && aiStatus != TableAiStatus.ERROR }?.let {
