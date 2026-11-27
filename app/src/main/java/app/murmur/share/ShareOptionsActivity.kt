@@ -201,10 +201,12 @@ class ShareOptionsActivity : ComponentActivity() {
                                     iconShape = CircleShape,
                                     colors = colors,
                                     onClick = {
+                                        // start() closes this screen once the request is handed over.
                                         if (ShareToSpeakActivity.checkVoice(this@ShareOptionsActivity)) {
                                             ShareToSpeakActivity.start(this@ShareOptionsActivity, request.copy(action = ShareAction.QUEUE))
+                                        } else {
+                                            finish()
                                         }
-                                        finish()
                                     },
                                 )
                                 if (!alreadySaved) {
@@ -220,7 +222,6 @@ class ShareOptionsActivity : ComponentActivity() {
                                         colors = colors,
                                         onClick = {
                                             ShareToSpeakActivity.start(this@ShareOptionsActivity, request.copy(action = ShareAction.SAVE))
-                                            finish()
                                         },
                                     )
                                 }

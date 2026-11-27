@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import app.murmur.R
 import app.murmur.container
@@ -31,28 +33,31 @@ class ShareToSpeakActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        var handedOver = false
         try {
-            handle(intent)
+            handedOver = handle(intent)
         } finally {
-            finish()
-            overridePendingTransition(0, 0)
+            if (!handedOver) close(this)
         }
     }
 
-    private fun handle(intent: Intent) {
+    /** Returns true when [start] took over, which closes this screen itself once it's done. */
+    private fun handle(intent: Intent): Boolean {
         val request = parse(intent)
         if (request == null) {
             Toast.makeText(this, R.string.nothing_to_read, Toast.LENGTH_SHORT).show()
-            return
+            return false
         }
-        if (!checkVoice(this)) return
+        if (!checkVoice(this)) return false
         // Shared with Read aloud (from the app icon or the shortcut): rank the shortcut higher.
         if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) ShareShortcuts.reportUsed(this)
         savedCopyToAskAbout(request)?.let { saved ->
             startActivity(SavedPageActivity.intent(this, request, saved.title))
-            return
+            return false
         }
+        if (droppedFiles(intent) > 0) Toast.makeText(this, R.string.only_first_file, Toast.LENGTH_LONG).show()
         start(this, request)
+        return true
     }
 
     /**
@@ -82,25 +87,61 @@ class ShareToSpeakActivity : Activity() {
             return false
         }
 
-        /** Hands [request] to the playback service and says whether it's reading or queued. */
-        fun start(context: Context, request: SpeakRequest) {
-            val c = context.container
-            // A shared file is copied while the calling screen still holds permission to read it.
-            val local = runCatching { request.withLocalCopy(context) }.getOrElse {
-                Toast.makeText(context, R.string.nothing_to_read, Toast.LENGTH_SHORT).show()
-                return
-            }
-            // Saving plays nothing, so it runs as a background job rather than in the playback
-            // service; the job says when the item is ready.
-            if (request.action == ShareAction.SAVE) {
-                SaveWorker.enqueue(context, local)
-                return
-            }
-            PlaybackService.speak(context, local)
+        /**
+         * Hands [request] to the playback service (or Save for later's job), says whether it's
+         * reading or queued, and closes [activity]. A shared file is copied first, off the main
+         * thread, while [activity] still holds the permission to read it, so the screen stays
+         * open (it's see-through) until the copy is done.
+         */
+        fun start(activity: Activity, request: SpeakRequest) {
+            val app = activity.applicationContext
+            Thread {
+                val prepared = runCatching {
+                    val local = request.withLocalCopy(activity)
+                    // Saving plays nothing, so it runs as a background job rather than in the
+                    // playback service; the job says when the item is ready.
+                    if (request.action == ShareAction.SAVE) {
+                        SaveWorker.enqueue(app, local)
+                        null
+                    } else {
+                        PlaybackService.speakIntent(app, local)
+                    }
+                }
+                activity.runOnUiThread {
+                    prepared.onSuccess { intent ->
+                        if (intent != null) handOver(activity, request, intent)
+                    }.onFailure {
+                        Log.w(TAG, "Couldn't prepare the shared item", it)
+                        Toast.makeText(app, R.string.nothing_to_read, Toast.LENGTH_SHORT).show()
+                    }
+                    close(activity)
+                }
+            }.start()
+        }
+
+        private fun handOver(activity: Activity, request: SpeakRequest, intent: Intent) {
+            val c = activity.container
+            // Checked before starting, since the service may be busy with this share a moment later.
             val queueWhenBusy = request.action == ShareAction.QUEUE || c.settings.shareMode.value == ShareMode.QUEUE
             val queued = queueWhenBusy && c.reader.isBusy()
-            Toast.makeText(context, if (queued) R.string.queued else R.string.reading, Toast.LENGTH_SHORT).show()
+            ContextCompat.startForegroundService(activity, intent)
+            Toast.makeText(activity, if (queued) R.string.queued else R.string.reading, Toast.LENGTH_SHORT).show()
         }
+
+        private fun close(activity: Activity) {
+            activity.finish()
+            activity.overridePendingTransition(0, 0)
+        }
+
+        /** Files in a several-file share that aren't read: only the first one is. */
+        private fun droppedFiles(intent: Intent): Int {
+            if (intent.action != Intent.ACTION_SEND_MULTIPLE) return 0
+            if (!intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT).isNullOrEmpty()) return 0
+            val streams = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            return ((streams?.size ?: 0) - 1).coerceAtLeast(0)
+        }
+
+        private const val TAG = "ShareToSpeak"
 
         /** The text, link or file shared in [intent], if there is one. */
         fun parse(intent: Intent): SpeakRequest? {

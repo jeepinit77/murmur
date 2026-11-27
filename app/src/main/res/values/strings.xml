@@ -7,6 +7,7 @@
     <string name="reading">Reading aloud…</string>
     <string name="queued">Added to the reading queue</string>
     <string name="nothing_to_read">Nothing to read in what was shared</string>
+    <string name="only_first_file">Only the first file will be read.</string>
     <string name="need_voice">Download a voice first</string>
     <string name="channel_playback">Playback</string>
     <string name="channel_downloads">Voice downloads</string>

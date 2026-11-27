@@ -34,18 +34,21 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val request = SpeakRequest.fromData(inputData) ?: return Result.failure()
         runCatching { setForeground(foregroundInfo()) }
         val label = request.label()
-        ShareNotifications.showProgress(applicationContext, label, null)
+        val cancel = WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
+        fun progress(stage: String?) =
+            ShareNotifications.showProgress(applicationContext, label, stage, ShareNotifications.SAVE_PROGRESS_ID, cancel)
+        progress(null)
         return try {
-            val outcome = request.import(applicationContext, { stage -> ShareNotifications.showProgress(applicationContext, label, stage) })
-            ShareNotifications.cancelProgress(applicationContext)
+            val outcome = request.import(applicationContext, { stage -> progress(stage) })
+            ShareNotifications.cancelProgress(applicationContext, ShareNotifications.SAVE_PROGRESS_ID)
             toast(if (outcome.existing) R.string.saved_page_title else R.string.saved_to_library)
             if (!outcome.existing && outcome.document.incomplete) ShareNotifications.showIncomplete(applicationContext, outcome.meta)
             Result.success()
         } catch (e: CancellationException) {
-            ShareNotifications.cancelProgress(applicationContext)
+            ShareNotifications.cancelProgress(applicationContext, ShareNotifications.SAVE_PROGRESS_ID)
             throw e
         } catch (e: Exception) {
-            ShareNotifications.cancelProgress(applicationContext)
+            ShareNotifications.cancelProgress(applicationContext, ShareNotifications.SAVE_PROGRESS_ID)
             val msg = e.message ?: applicationContext.getString(R.string.nothing_to_read)
             toast(msg)
             val link = request.linkUrl()
@@ -56,6 +59,7 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             Result.failure()
         } finally {
             request.sharedTextFile(applicationContext)?.delete()
+            request.sharedHtmlFile(applicationContext)?.delete()
             request.sharedFile(applicationContext)?.delete()
         }
     }

@@ -134,6 +134,19 @@ class NotificationBatcherTest {
         assertEquals(0, b.all().size)
     }
 
+    @Test fun aRepeatedMessageAfterTheChatWasReadIsNew() {
+        val b = NotificationBatcher()
+        val ok1 = IncomingMessage("Mom", "OK", 1)
+        b.remove(b.offer(chat(ok1))!!.id)
+        // The chat was read in WhatsApp, so its notification went away; then the same text again.
+        b.removeSource("0|com.whatsapp|1|mom|10")
+        val batch = b.offer(chat(IncomingMessage("Mom", "OK", 2)))!!
+        assertEquals(listOf("OK"), batch.messages.map { it.text })
+        // The first one, if posted again, is still recognized as heard.
+        b.removeSource("0|com.whatsapp|1|mom|10")
+        assertNull(b.offer(chat(ok1)))
+    }
+
     @Test fun conversationsGetTheirOwnIds() {
         val b = NotificationBatcher()
         val a = b.offer(chat(m1))!!

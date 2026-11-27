@@ -32,6 +32,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import app.murmur.container
 import app.murmur.playback.PlaybackService
+import app.murmur.playback.SpeakRequest
 import app.murmur.ui.screens.LibraryScreen
 import app.murmur.ui.theme.MurmurTheme
 import app.murmur.ui.screens.NotificationReadingScreen
@@ -242,10 +243,13 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         intent ?: return
-        intent.getStringExtra(EXTRA_ROUTE)?.let { pendingRoute.value = it }
+        // The activity is exported, so a route from another app must be one Murmur knows.
+        intent.getStringExtra(EXTRA_ROUTE)?.takeIf { KNOWN_ROUTE.matches(it) }?.let { pendingRoute.value = it }
         if (intent.getBooleanExtra(EXTRA_SHOW_PLAYER, false)) container.playerExpandRequest.value = true
-        if (intent.action == Intent.ACTION_VIEW) intent.data?.let { importAndPlay(it, intent.type) }
-        if (intent.action == ACTION_READ_CLIPBOARD) readClipboardOnFocus = true
+        if (intent.action == Intent.ACTION_VIEW) {
+            intent.data?.takeIf { SpeakRequest.isSharedContent(this, it) }?.let { importAndPlay(it, intent.type) }
+        }
+        if (intent.action == ACTION_READ_CLIPBOARD && PlaybackService.hasValidToken(this, intent)) readClipboardOnFocus = true
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -303,5 +307,11 @@ class MainActivity : ComponentActivity() {
         const val ROUTE_WELCOME = "welcome"
         const val ROUTE_ABOUT = "about"
         const val ROUTE_NOTIFICATION_READING = "notification_reading"
+
+        /** Routes intents may open: the plain ones, and a library item's reader by its id. */
+        private val KNOWN_ROUTE = Regex(
+            "(library|now_playing|voices|voice_downloads|settings|welcome|notification_reading)" +
+                "|(reader|reader_mode)/[A-Za-z0-9-]+|(settings|about)/[a-z_]+",
+        )
     }
 }

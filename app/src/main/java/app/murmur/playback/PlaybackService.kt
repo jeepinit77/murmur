@@ -36,6 +36,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -121,7 +122,7 @@ class PlaybackService : MediaSessionService() {
                 )
                 intent.getIntExtra(ShareNotifications.EXTRA_DISMISS, 0).takeIf { it != 0 }
                     ?.let { ShareNotifications.cancel(this, it) }
-                request?.let { enqueueRequest(it) }
+                if (request != null) enqueueRequest(request) else stopIfIdle()
             }
             ACTION_SPEAK_NOTIFICATION -> {
                 ServiceCompat.startForeground(
@@ -283,10 +284,6 @@ class PlaybackService : MediaSessionService() {
         fun speechPlayer(context: Context): SpeechPlayer =
             sharedPlayer ?: SpeechPlayer(context.container.reader, context.container.settings, context.container.appScope).also { sharedPlayer = it }
 
-        fun speak(context: Context, request: SpeakRequest) {
-            ContextCompat.startForegroundService(context, speakIntent(context, request))
-        }
-
         fun speakNotification(context: Context, batchId: Int) {
             ContextCompat.startForegroundService(context, speakNotificationIntent(context, batchId))
         }
@@ -312,9 +309,10 @@ class PlaybackService : MediaSessionService() {
             return fresh
         }
 
-        private fun withToken(context: Context, intent: Intent): Intent = intent.putExtra(EXTRA_TOKEN, token(context))
+        /** Adds Murmur's private token, which [hasValidToken] checks, to an intent only Murmur should send. */
+        fun withToken(context: Context, intent: Intent): Intent = intent.putExtra(EXTRA_TOKEN, token(context))
 
-        private fun hasValidToken(context: Context, intent: Intent): Boolean =
+        fun hasValidToken(context: Context, intent: Intent): Boolean =
             intent.getStringExtra(EXTRA_TOKEN) == token(context)
     }
 }
@@ -323,7 +321,10 @@ class PlaybackService : MediaSessionService() {
 suspend fun SpeakRequest.import(context: Context, onStage: (String) -> Unit, importAgain: Boolean = false): Imports.Outcome {
     val c = context.container
     return when {
-        uri != null -> c.imports.save(c.importer.fromUri(uri, mime))
+        uri != null -> {
+            require(SpeakRequest.isSharedContent(context, uri)) { "Not a shared file: $uri" }
+            c.imports.save(c.importer.fromUri(uri, mime))
+        }
         sharedFile != null -> {
             val f = sharedFile(context) ?: error("Nothing to read")
             try {
@@ -335,9 +336,13 @@ suspend fun SpeakRequest.import(context: Context, onStage: (String) -> Unit, imp
         }
         textFile != null -> {
             val f = sharedTextFile(context) ?: error("Nothing to read")
-            val text = f.readText()
-            f.delete()
+            val text = withContext(Dispatchers.IO) { f.readText().also { f.delete() } }
             c.imports.text(text, subject, onStage, importAgain)
+        }
+        htmlFile != null -> {
+            val f = sharedHtmlFile(context) ?: error("Nothing to read")
+            val page = withContext(Dispatchers.IO) { f.readText().also { f.delete() } }
+            c.imports.save(c.importer.fromHtml(page, subject))
         }
         html != null -> c.imports.save(c.importer.fromHtml(html, subject))
         else -> c.imports.text(text.orEmpty(), subject, onStage, importAgain)
@@ -363,6 +368,8 @@ data class SpeakRequest(
     val mime: String? = null,
     /** Large text is passed through a cache file to stay under the Binder size limit. */
     val textFile: String? = null,
+    /** Large shared HTML, passed through a cache file the same way as [textFile]. */
+    val htmlFile: String? = null,
     /** A shared file copied into Murmur's cache (see [withLocalCopy]), by name; its display name follows the last "-". */
     val sharedFile: String? = null,
     /** For a link already in the library: fetch it again and replace the saved copy. */
@@ -376,6 +383,9 @@ data class SpeakRequest(
      */
     fun withLocalCopy(context: Context): SpeakRequest {
         val shared = uri ?: return this
+        // Only files other apps share through a content provider; never a file path, which could
+        // point into Murmur's own private storage.
+        require(isSharedContent(context, shared)) { "Not a shared file: $shared" }
         val name = runCatching {
             context.contentResolver.query(shared, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
@@ -397,14 +407,12 @@ data class SpeakRequest(
             .putBoolean(EXTRA_IMPORT_AGAIN, importAgain)
             .putString(EXTRA_ACTION, action.name)
             .putString(EXTRA_SHARED_FILE, sharedFile)
-            .putString(EXTRA_HTML, html?.take(MAX_DATA_HTML))
             .putString(EXTRA_URI, uri?.toString())
-        val name = textFile ?: text?.let { t ->
-            File(context.cacheDir, "share-${System.nanoTime()}.txt").also { it.writeText(t) }.name
-        }
-        b.putString(EXTRA_TEXT_FILE, name)
-        // Short text also inline, so a link is still recognized as a link.
-        text?.takeIf { it.length < MAX_DATA_TEXT }?.let { b.putString(EXTRA_TEXT, it) }
+        // Short text and HTML go inline; anything longer goes through a cache file.
+        if (text != null && text.length < MAX_DATA_TEXT) b.putString(EXTRA_TEXT, text)
+        else b.putString(EXTRA_TEXT_FILE, textFile ?: text?.let { writeCacheFile(context, it, "txt") })
+        if (html != null && html.length < MAX_DATA_HTML) b.putString(EXTRA_HTML, html)
+        else b.putString(EXTRA_HTML_FILE, htmlFile ?: html?.let { writeCacheFile(context, it, "html") })
         return b.build()
     }
 
@@ -425,7 +433,13 @@ data class SpeakRequest(
         mime?.let { intent.putExtra(EXTRA_MIME, it) }
         if (importAgain) intent.putExtra(EXTRA_IMPORT_AGAIN, true)
         intent.putExtra(EXTRA_ACTION, action.name)
-        html?.let { intent.putExtra(EXTRA_HTML, it.take(MAX_INLINE)) }
+        html?.let {
+            // Only the file's name for long pages: the service looks for it in the cache folder, nowhere else.
+            if (it.length > MAX_INLINE) intent.putExtra(EXTRA_HTML_FILE, writeCacheFile(context, it, "html"))
+            else intent.putExtra(EXTRA_HTML, it)
+        }
+        htmlFile?.let { intent.putExtra(EXTRA_HTML_FILE, it) }
+        textFile?.let { intent.putExtra(EXTRA_TEXT_FILE, it) }
         sharedFile?.let { intent.putExtra(EXTRA_SHARED_FILE, it) }
         if (uri != null) {
             intent.putExtra(EXTRA_URI, uri)
@@ -435,10 +449,7 @@ data class SpeakRequest(
         }
         if (text != null) {
             if (text.length > MAX_INLINE) {
-                val f = File(context.cacheDir, "share-${System.nanoTime()}.txt")
-                f.writeText(text)
-                // Only the name: the service looks for it in the cache folder, nowhere else.
-                intent.putExtra(EXTRA_TEXT_FILE, f.name)
+                intent.putExtra(EXTRA_TEXT_FILE, writeCacheFile(context, text, "txt"))
             } else {
                 intent.putExtra(EXTRA_TEXT, text)
             }
@@ -449,6 +460,13 @@ data class SpeakRequest(
     fun sharedTextFile(context: Context): File? =
         textFile?.takeIf { SHARE_FILE_NAME.matches(it) }?.let { File(context.cacheDir, it) }
 
+    /** Long shared HTML saved by [writeTo] or [toData], like [sharedTextFile]. */
+    fun sharedHtmlFile(context: Context): File? =
+        htmlFile?.takeIf { SHARE_HTML_NAME.matches(it) }?.let { File(context.cacheDir, it) }
+
+    private fun writeCacheFile(context: Context, content: String, extension: String): String =
+        File(context.cacheDir, "share-${System.nanoTime()}.$extension").also { it.writeText(content) }.name
+
     companion object {
         private const val EXTRA_TEXT = "text"
         private const val EXTRA_HTML = "html"
@@ -456,6 +474,8 @@ data class SpeakRequest(
         private const val EXTRA_URI = "uri"
         private const val EXTRA_MIME = "mime"
         private const val EXTRA_TEXT_FILE = "text_file"
+        private const val EXTRA_HTML_FILE = "html_file"
+        private val SHARE_HTML_NAME = Regex("share-\\d+\\.html")
         private const val EXTRA_SHARED_FILE = "shared_file"
         private val SHARED_FILE_NAME = Regex("shared-\\d+-[^/\\\\]+")
         private val UNSAFE_NAME_CHARS = Regex("[^A-Za-z0-9._ -]")
@@ -475,13 +495,13 @@ data class SpeakRequest(
                 subject = data.getString(EXTRA_SUBJECT),
                 uri = data.getString(EXTRA_URI)?.let(Uri::parse),
                 mime = data.getString(EXTRA_MIME),
-                // Inline text wins; the file is only needed when the text was too long for the data.
-                textFile = if (text != null) null else data.getString(EXTRA_TEXT_FILE),
+                textFile = data.getString(EXTRA_TEXT_FILE),
+                htmlFile = data.getString(EXTRA_HTML_FILE),
                 sharedFile = data.getString(EXTRA_SHARED_FILE),
                 importAgain = data.getBoolean(EXTRA_IMPORT_AGAIN, false),
                 action = runCatching { ShareAction.valueOf(data.getString(EXTRA_ACTION) ?: "") }.getOrDefault(ShareAction.SAVE),
             )
-            return if (r.text == null && r.html == null && r.uri == null && r.textFile == null && r.sharedFile == null) null else r
+            return if (r.isEmpty()) null else r
         }
 
         fun fromServiceIntent(intent: Intent): SpeakRequest? {
@@ -492,12 +512,27 @@ data class SpeakRequest(
                 uri = IntentCompat.getParcelableExtra(intent, EXTRA_URI, Uri::class.java),
                 mime = intent.getStringExtra(EXTRA_MIME),
                 textFile = intent.getStringExtra(EXTRA_TEXT_FILE),
+                htmlFile = intent.getStringExtra(EXTRA_HTML_FILE),
                 sharedFile = intent.getStringExtra(EXTRA_SHARED_FILE),
                 importAgain = intent.getBooleanExtra(EXTRA_IMPORT_AGAIN, false),
                 action = runCatching { ShareAction.valueOf(intent.getStringExtra(EXTRA_ACTION) ?: "") }
                     .getOrDefault(ShareAction.READ),
             )
-            return if (r.text == null && r.html == null && r.uri == null && r.textFile == null && r.sharedFile == null) null else r
+            return if (r.isEmpty()) null else r
+        }
+
+        /**
+         * A file another app shared: a content:// address from a provider that isn't Murmur's own.
+         * Anything else (file:// paths especially) could reach Murmur's private files.
+         */
+        fun isSharedContent(context: Context, uri: Uri): Boolean {
+            if (uri.scheme != android.content.ContentResolver.SCHEME_CONTENT) return false
+            val authority = uri.authority ?: return false
+            val provider = context.packageManager.resolveContentProvider(authority, 0)
+            return provider?.packageName != context.packageName
         }
     }
+
+    private fun isEmpty() =
+        text == null && html == null && uri == null && textFile == null && htmlFile == null && sharedFile == null
 }

@@ -80,8 +80,8 @@ class SavedPageActivity : ComponentActivity() {
                 var dontAsk by rememberSaveable { mutableStateOf(false) }
                 fun choose(mode: SavedPageMode) {
                     if (dontAsk) container.settings.setSavedPageMode(mode)
+                    // Closes this screen once the request is handed over.
                     ShareToSpeakActivity.start(this, request.copy(importAgain = mode == SavedPageMode.IMPORT_AGAIN))
-                    finish()
                 }
                 // The activity's window is transparent; dim the app underneath like a normal dialog.
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)))

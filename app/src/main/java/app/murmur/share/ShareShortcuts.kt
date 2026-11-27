@@ -7,6 +7,7 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import app.murmur.R
+import app.murmur.playback.PlaybackService
 import app.murmur.ui.MainActivity
 
 /**
@@ -32,7 +33,8 @@ object ShareShortcuts {
                 .setLongLived(true)
                 .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
                 // Used from the app icon's long-press menu; the share menu opens the share target.
-                .setIntent(Intent(MainActivity.ACTION_READ_CLIPBOARD, null, context, MainActivity::class.java))
+                // With Murmur's token: other apps can't make Murmur read (and save) the clipboard.
+                .setIntent(PlaybackService.withToken(context, Intent(MainActivity.ACTION_READ_CLIPBOARD, null, context, MainActivity::class.java)))
                 .setCategories(setOf(CATEGORY))
                 .build()
             ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)

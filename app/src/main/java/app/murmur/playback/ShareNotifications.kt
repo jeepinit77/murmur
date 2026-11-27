@@ -15,12 +15,20 @@ import app.murmur.web.SiteSignInActivity
 
 /** Notifications about importing shared items: progress with Cancel, and errors with Retry. */
 object ShareNotifications {
-    private const val PROGRESS_ID = 1002
-    private const val ERROR_BASE_ID = 2000
+    // Each kind of notification has its own ids: playback uses 1001-1003, notification reading
+    // 4999 and up, voice downloads 100000 and up.
+    private const val PROGRESS_ID = 1004
+    /** Save for later's own progress, so it doesn't replace (or cancel) an import for reading. */
+    const val SAVE_PROGRESS_ID = 1005
+    private const val ERROR_BASE_ID = 20_000
     const val EXTRA_DISMISS = "dismiss_notification"
 
-    fun showProgress(context: Context, label: String, stage: String?) {
-        val cancel = PendingIntent.getService(
+    /**
+     * Shows an import's progress. [cancel] defaults to canceling the playback service's import;
+     * Save for later passes its own, with its own [id].
+     */
+    fun showProgress(context: Context, label: String, stage: String?, id: Int = PROGRESS_ID, cancel: PendingIntent? = null) {
+        val cancelIntent = cancel ?: PendingIntent.getService(
             context, 0,
             PlaybackService.cancelImportIntent(context),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -33,12 +41,12 @@ object ShareNotifications {
             .setSilent(true)
             .setContentIntent(openApp(context, MainActivity.ROUTE_NOW_PLAYING))
             .addAction(0, context.getString(R.string.open_murmur), openApp(context, MainActivity.ROUTE_NOW_PLAYING))
-            .addAction(0, context.getString(R.string.cancel), cancel)
+            .addAction(0, context.getString(R.string.cancel), cancelIntent)
             .build()
-        notify(context, PROGRESS_ID, n)
+        notify(context, id, n)
     }
 
-    fun cancelProgress(context: Context) = manager(context).cancel(PROGRESS_ID)
+    fun cancelProgress(context: Context, id: Int = PROGRESS_ID) = manager(context).cancel(id)
 
     fun cancel(context: Context, id: Int) = manager(context).cancel(id)
 

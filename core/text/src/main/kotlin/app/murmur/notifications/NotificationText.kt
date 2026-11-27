@@ -158,6 +158,8 @@ class NotificationBatcher(private val maxSeen: Int = 1000) {
     private val ids = HashMap<String, Int>()
     /** The messages in each conversation's latest notification, as (sender, text). */
     private val lastShown = HashMap<String, List<Pair<String?, String>>>()
+    /** The conversation each source notification belongs to, to forget [lastShown] when it's removed. */
+    private val conversationOf = LinkedHashMap<String, String>()
     private var nextId = 0
 
     /** Adds what's new in [n]. Returns the updated batch, or null when nothing in it is new. */
@@ -170,6 +172,8 @@ class NotificationBatcher(private val maxSeen: Int = 1000) {
         val shown = n.messages.map { it.sender to it.text }
         val previous = lastShown[n.conversationKey].orEmpty()
         lastShown[n.conversationKey] = shown
+        conversationOf[n.sourceKey] = n.conversationKey
+        if (conversationOf.size > MAX_CONVERSATIONS * 4) conversationOf.keys.firstOrNull()?.let { conversationOf.remove(it) }
         // Keep only recent conversations' text, so message text doesn't build up in memory.
         if (lastShown.size > MAX_CONVERSATIONS) lastShown.keys.firstOrNull { it !in batches && it != n.conversationKey }?.let { lastShown.remove(it) }
         val overlap = (minOf(shown.size, previous.size) downTo 1).firstOrNull { k ->
@@ -231,6 +235,10 @@ class NotificationBatcher(private val maxSeen: Int = 1000) {
 
     /** The source notification was removed (for example, the chat was read in its app). */
     fun removeSource(sourceKey: String): NotificationBatch? {
+        // The chat's next notification starts afresh, so a message that repeats the last one shown
+        // ("Ok", "Thanks") is new, not an old message posted again. Messages already read stay
+        // recognized by their ids.
+        conversationOf.remove(sourceKey)?.let { lastShown.remove(it) }
         val b = batches.values.firstOrNull { sourceKey in it.sourceKeys } ?: return null
         batches.remove(b.key)
         return b
@@ -240,6 +248,7 @@ class NotificationBatcher(private val maxSeen: Int = 1000) {
     fun clear() {
         batches.clear()
         lastShown.clear()
+        conversationOf.clear()
         ids.clear()
         seen.clear()
     }
