@@ -27,5 +27,19 @@ object Pcm {
         return samples.copyOfRange((start - keep).coerceAtLeast(0), (end + 1 + keep).coerceAtMost(samples.size))
     }
 
+    /**
+     * Ramps the first and last [ms] of [samples] in place, so audio that starts or stops on a
+     * nonzero sample doesn't click against the silence around it.
+     */
+    fun fadeEdges(samples: FloatArray, sampleRate: Int, ms: Int = 8): FloatArray {
+        val n = minOf(sampleRate * ms / 1000, samples.size / 2)
+        for (i in 0 until n) {
+            val g = i.toFloat() / n
+            samples[i] *= g
+            samples[samples.size - 1 - i] *= g
+        }
+        return samples
+    }
+
     fun silence(sampleRate: Int, ms: Int): FloatArray = FloatArray(sampleRate * ms / 1000)
 }

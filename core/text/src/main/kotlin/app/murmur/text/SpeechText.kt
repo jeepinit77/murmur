@@ -73,6 +73,27 @@ object SpeechText {
     }
 
     /**
+     * Ends [text] with a full stop when it has no closing punctuation, as headings, list items and
+     * lines often don't. Neural voices such as Kokoro trail off with a breath or gulp sound when
+     * the text just stops; a trailing comma, semicolon or colon becomes a full stop for the same reason.
+     */
+    fun endSentence(text: String): String {
+        val t = text.trimEnd()
+        if (t.isEmpty()) return t
+        val core = t.trimEnd { it in CLOSING }
+        val last = core.lastOrNull() ?: return t
+        return when {
+            last in SENTENCE_END -> t
+            last in OPEN_END -> core.dropLast(1).trimEnd() + "." + t.substring(core.length)
+            else -> core + "." + t.substring(core.length)
+        }
+    }
+
+    private const val SENTENCE_END = ".!?"
+    private const val OPEN_END = ",;:"
+    private const val CLOSING = "\"')]}»"
+
+    /**
      * Splits [text] so the first piece is short and starts speaking quickly. Returns the
      * input as a single element when it is already short or has no good break point.
      */

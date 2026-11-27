@@ -465,11 +465,13 @@ class Reader(
                     val pieces = if (first) SpeechText.splitForFastStart(text) else listOf(text)
                     first = false
                     var rate = 0
-                    for (piece in pieces) {
+                    for ((p, piece) in pieces.withIndex()) {
                         if (!isSpeakable(piece)) continue
-                        val audio = source.synthesize(voice, piece, modelSpeed)
+                        // The sentence's last piece always ends like a sentence (see SpeechText.endSentence).
+                        val input = if (p == pieces.lastIndex) SpeechText.endSentence(piece) else piece
+                        val audio = source.synthesize(voice, input, modelSpeed)
                         rate = audio.sampleRate
-                        chunks.send(Chunk(i, Pcm.trimSilence(audio.samples, rate), rate))
+                        chunks.send(Chunk(i, Pcm.fadeEdges(Pcm.trimSilence(audio.samples, rate), rate), rate))
                     }
                     if (rate > 0) {
                         chunks.send(Chunk(i, Pcm.silence(rate, if (seg.endsParagraph) pausePara else pauseShort), rate))

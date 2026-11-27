@@ -5,6 +5,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpeechTextTest {
+    @Test fun textWithoutClosingPunctuationEndsWithAFullStop() {
+        assertEquals("Introduction.", SpeechText.endSentence("Introduction"))
+        assertEquals("It works.", SpeechText.endSentence("It works."))
+        assertEquals("Really?", SpeechText.endSentence("Really?"))
+        assertEquals("He said \"stop.\"", SpeechText.endSentence("He said \"stop.\""))
+        assertEquals("He said \"stop.\"", SpeechText.endSentence("He said \"stop\""))
+        assertEquals("Ingredients.", SpeechText.endSentence("Ingredients:"))
+        assertEquals("First item.", SpeechText.endSentence("First item,"))
+        assertEquals("(see below.)", SpeechText.endSentence("(see below)"))
+        assertEquals("", SpeechText.endSentence("  "))
+    }
+
     @Test fun aLinkAtTheEndOfASentenceKeepsTheFullStop() {
         assertEquals("Read it at link to example dot com.", SpeechText.normalize("Read it at https://example.com."))
         assertEquals("See link to a dot org, then go.", SpeechText.normalize("See www.a.org, then go."))
