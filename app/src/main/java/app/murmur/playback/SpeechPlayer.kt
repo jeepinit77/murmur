@@ -68,10 +68,12 @@ class SpeechPlayer(private val reader: Reader, private val settings: Settings, s
             s.error != null -> s.error
             s.playWhenReady && s.buffering -> "Preparing audio…"
             s.segmentCount > 0 && content != null -> {
-                val remaining = content.charOffsets.last() - content.charOffsets[s.currentIndex.coerceIn(0, content.segments.size)]
-                "Sentence ${s.currentIndex + 1} of ${s.segmentCount} · ${timeLeft(remaining, s.speed)}"
+                val total = content.charOffsets.last()
+                val done = content.charOffsets[s.currentIndex.coerceIn(0, content.segments.size)]
+                val percent = if (total > 0) (done * 100f / total).roundToInt() else 0
+                "$percent% · ${timeLeft(total - done, s.speed)}"
             }
-            s.segmentCount > 0 -> "Sentence ${s.currentIndex + 1} of ${s.segmentCount}"
+            s.segmentCount > 0 -> "${(s.currentIndex * 100f / s.segmentCount).roundToInt()}%"
             else -> "Preparing…"
         }
         val metadata = MediaMetadata.Builder()

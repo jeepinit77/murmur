@@ -371,13 +371,13 @@ private fun ExpandedControls(
                 },
                 modifier = Modifier.padding(top = 4.dp).semantics {
                     contentDescription = "Position"
-                    stateDescription = "Sentence ${(dragging?.roundToInt() ?: state.currentIndex) + 1} of ${state.segmentCount}"
+                    stateDescription = "${percentDone(content, dragging?.roundToInt() ?: state.currentIndex, state.segmentCount)} percent"
                 },
             )
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 val shown = dragging?.roundToInt() ?: state.currentIndex
                 Text(
-                    "Sentence ${shown + 1} of ${state.segmentCount}",
+                    "${percentDone(content, shown, state.segmentCount)}%",
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.onSurfaceVariant,
                 )
@@ -599,6 +599,15 @@ private fun chapterTitle(content: ReaderContent, segment: Int): String? {
     if (content.document.chapters.size < 2) return null
     return content.document.chapters[index].title?.takeIf { it.isNotBlank() }
         ?: if (index == 0) "Introduction" else "Chapter ${index + 1}"
+}
+
+/** How far into the text [segment] starts, as a whole percentage, measured in characters when the text is loaded. */
+private fun percentDone(content: ReaderContent?, segment: Int, segmentCount: Int): Int {
+    val fraction = content?.let {
+        val total = it.charOffsets.last()
+        if (total > 0) it.charOffsets[segment.coerceIn(0, it.segments.size)].toFloat() / total else null
+    } ?: if (segmentCount > 0) segment.toFloat() / segmentCount else 0f
+    return (fraction * 100).roundToInt().coerceIn(0, 100)
 }
 
 private fun remaining(content: ReaderContent, segment: Int, speed: Float): String {
