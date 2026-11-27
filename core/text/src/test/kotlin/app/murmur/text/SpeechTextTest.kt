@@ -5,16 +5,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpeechTextTest {
-    @Test fun textWithoutClosingPunctuationEndsWithAFullStop() {
-        assertEquals("Introduction.", SpeechText.endSentence("Introduction"))
-        assertEquals("It works.", SpeechText.endSentence("It works."))
-        assertEquals("Really?", SpeechText.endSentence("Really?"))
-        assertEquals("He said \"stop.\"", SpeechText.endSentence("He said \"stop.\""))
-        assertEquals("He said \"stop.\"", SpeechText.endSentence("He said \"stop\""))
-        assertEquals("Ingredients.", SpeechText.endSentence("Ingredients:"))
-        assertEquals("First item.", SpeechText.endSentence("First item,"))
-        assertEquals("(see below.)", SpeechText.endSentence("(see below)"))
-        assertEquals("", SpeechText.endSentence("  "))
+    @Test fun textForTheVoiceEndsLikeASentence() {
+        assertEquals("Introduction.", SpeechText.forVoice("Introduction"))
+        assertEquals("It works.", SpeechText.forVoice("It works."))
+        assertEquals("Really?", SpeechText.forVoice("Really?"))
+        assertEquals("Ingredients.", SpeechText.forVoice("Ingredients:"))
+        assertEquals("First item.", SpeechText.forVoice("First item,"))
+        assertEquals("", SpeechText.forVoice("  "))
+    }
+
+    @Test fun closingQuotesAfterTheEndOfASentenceAreDropped() {
+        // The engine would voice the lone closing quote as a gulp.
+        assertEquals("\"You want 'em that bad?", SpeechText.forVoice("\"You want 'em that bad?\""))
+        assertEquals("He said \"stop.", SpeechText.forVoice("He said \"stop.\""))
+        assertEquals("\"Hi. he said.", SpeechText.forVoice("\"Hi.\" he said."))
+        assertEquals("(See below.", SpeechText.forVoice("(See below.)"))
+        assertEquals("He said \"stop.", SpeechText.forVoice("He said \"stop\""))
+        assertEquals("\"Greedy little thing,\" he muttered.", SpeechText.forVoice("\"Greedy little thing,\" he muttered."))
+        assertEquals("The dogs' bowls.", SpeechText.forVoice("The dogs' bowls."))
     }
 
     @Test fun aLinkAtTheEndOfASentenceKeepsTheFullStop() {

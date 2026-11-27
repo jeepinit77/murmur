@@ -467,8 +467,8 @@ class Reader(
                     var rate = 0
                     for ((p, piece) in pieces.withIndex()) {
                         if (!isSpeakable(piece)) continue
-                        // The sentence's last piece always ends like a sentence (see SpeechText.endSentence).
-                        val input = if (p == pieces.lastIndex) SpeechText.endSentence(piece) else piece
+                        // The sentence's last piece always ends like a sentence (see SpeechText.forVoice).
+                        val input = if (p == pieces.lastIndex) SpeechText.forVoice(piece) else piece
                         val audio = source.synthesize(voice, input, modelSpeed)
                         rate = audio.sampleRate
                         chunks.send(Chunk(i, Pcm.fadeEdges(Pcm.trimSilence(audio.samples, rate), rate), rate))

@@ -509,6 +509,8 @@ private fun ReaderScreenBody(
             val (rows, _) = layout
             val activeSegment = current?.takeIf { inPlayer != null && (listening || !movedByReading) }
                 ?.segments?.getOrNull(state.currentIndex)
+            // One selection area for the whole article, so a selection can run across paragraphs.
+            SelectionContainer {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -541,6 +543,7 @@ private fun ReaderScreenBody(
                         )
                     }
                 }
+            }
             }
 
         AnimatedVisibility(
@@ -981,8 +984,7 @@ private fun ParagraphText(
     }
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     val highlight = LocalAccentColors.current.highlight
-    // Long press selects text to copy; a tap still listens from that sentence.
-    SelectionContainer {
+    // Long press selects text to copy (the article's SelectionContainer); a tap still listens from that sentence.
     Text(
         text = text,
         style = style,
@@ -1022,7 +1024,6 @@ private fun ParagraphText(
                 }
             },
     )
-    }
 }
 
 /** The top bar's contents; a label to return from early. */

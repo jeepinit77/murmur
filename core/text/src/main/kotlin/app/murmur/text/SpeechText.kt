@@ -73,25 +73,28 @@ object SpeechText {
     }
 
     /**
-     * Ends [text] with a full stop when it has no closing punctuation, as headings, list items and
-     * lines often don't. Neural voices such as Kokoro trail off with a breath or gulp sound when
-     * the text just stops; a trailing comma, semicolon or colon becomes a full stop for the same reason.
+     * Prepares a sentence for an on-device voice (Kokoro, Piper). The voice engine splits text
+     * after every ".", "?" and "!" and voices each piece on its own, so a closing quote or bracket
+     * after one becomes a piece by itself, which Kokoro voices as a short gulp. Those marks are
+     * dropped (they're never spoken), and text with no closing punctuation, as headings and list
+     * items often have, ends with a full stop so the voice doesn't trail off; a trailing comma,
+     * semicolon or colon becomes one.
      */
-    fun endSentence(text: String): String {
-        val t = text.trimEnd()
-        if (t.isEmpty()) return t
-        val core = t.trimEnd { it in CLOSING }
-        val last = core.lastOrNull() ?: return t
+    fun forVoice(text: String): String {
+        val t = CLOSER_AFTER_END.replace(text, "").trimEnd().trimEnd { it in CLOSING }.trimEnd()
+        val last = t.lastOrNull() ?: return t
         return when {
             last in SENTENCE_END -> t
-            last in OPEN_END -> core.dropLast(1).trimEnd() + "." + t.substring(core.length)
-            else -> core + "." + t.substring(core.length)
+            last in OPEN_END -> t.dropLast(1).trimEnd() + "."
+            else -> "$t."
         }
     }
 
     private const val SENTENCE_END = ".!?"
     private const val OPEN_END = ",;:"
-    private const val CLOSING = "\"')]}»"
+    private const val CLOSING = "\"'”’»)]}"
+    /** Closing quotes and brackets right after the end of a sentence: "bad?\"", "(see below.)". */
+    private val CLOSER_AFTER_END = Regex("""(?<=[.!?])["'”’»)\]}]+""")
 
     /**
      * Splits [text] so the first piece is short and starts speaking quickly. Returns the
