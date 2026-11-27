@@ -322,7 +322,7 @@ internal fun ArticleIntroSetting() {
     val intro by c.settings.spokenIntro.collectAsStateWithLifecycle()
     SwitchRow(
         title = "Read author and date",
-        description = "After the title, also read the subtitle, author, site name and publish date. The title is always read.",
+        description = "Also reads the subtitle and site name. The title is always read.",
         checked = intro,
         onChange = c.settings::setSpokenIntro,
     )
