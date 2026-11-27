@@ -14,6 +14,8 @@ import app.murmur.settings.Settings
 import app.murmur.text.HtmlText
 import app.murmur.text.PdfTextCleaner
 import app.murmur.text.PlainText
+import app.murmur.text.OcrLayout
+import app.murmur.text.OcrLine
 import app.murmur.web.TableAi
 import app.murmur.web.TableMode
 import app.murmur.web.TableSummaries
@@ -129,7 +131,7 @@ class Importer(
         }
     }
 
-    private fun readPdf(file: File, name: String): Document {
+    private suspend fun readPdf(file: File, name: String): Document {
         if (!pdfBoxReady) {
             PDFBoxResourceLoader.init(context)
             pdfBoxReady = true
@@ -143,9 +145,16 @@ class Importer(
                 stripper.getText(pdf)
             }.toMutableList()
             val scanned = pages.indices.filter { i -> pages[i].count { it.isLetterOrDigit() } < MIN_PAGE_CHARS }
-            if (scanned.isNotEmpty() && pageReader != null) recognizePages(file, scanned, pages, pageReader)
+            val recognized = if (scanned.isNotEmpty() && pageReader != null) recognizePages(file, scanned, pageReader) else emptyMap()
             val title = pdf.documentInformation?.title?.takeIf { it.isNotBlank() } ?: name.substringBeforeLast('.')
-            val doc = PdfTextCleaner.clean(title, pages)
+            val doc = if (recognized.isEmpty()) {
+                PdfTextCleaner.clean(title, pages)
+            } else {
+                withTables { mode, tables ->
+                    val text = pages.mapIndexed { i, page -> recognized[i]?.let { OcrLayout.text(it, mode, tables) } ?: page }
+                    PdfTextCleaner.clean(title, text)
+                }
+            }
             if (doc.isEmpty) {
                 throw ImportException(
                     if (pageReader != null) "No text found in this PDF" else "This PDF has no text layer (it may be a scan)",
@@ -156,10 +165,10 @@ class Importer(
     }
 
     /**
-     * Fills in pages [indices] of [pages] by drawing each page and reading the text in it, for
-     * scanned PDFs (or scanned pages in an otherwise digital PDF).
+     * Reads pages [indices] by drawing each page and recognizing the text in it, for scanned PDFs
+     * (or scanned pages in an otherwise digital PDF). Returns each page's lines by page index.
      */
-    private fun recognizePages(file: File, indices: List<Int>, pages: MutableList<String>, reader: PageReader) {
+    private fun recognizePages(file: File, indices: List<Int>, reader: PageReader): Map<Int, List<OcrLine>> {
         if (indices.size > MAX_SCANNED_PAGES) {
             throw ImportException("This scanned PDF has too many pages to read (over $MAX_SCANNED_PAGES)")
         }
@@ -168,8 +177,9 @@ class Importer(
             PdfRenderer(fd)
         } catch (e: Exception) {
             fd.close()
-            return // Encrypted or unusual PDFs: keep whatever text was found.
+            return emptyMap() // Encrypted or unusual PDFs: keep whatever text was found.
         }
+        val out = HashMap<Int, List<OcrLine>>()
         renderer.use {
             for (i in indices) {
                 if (i >= renderer.pageCount) break
@@ -180,17 +190,18 @@ class Importer(
                     try {
                         bitmap.eraseColor(Color.WHITE)
                         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        pages[i] = reader.read(bitmap)
+                        out[i] = reader.read(bitmap)
                     } finally {
                         bitmap.recycle()
                     }
                 }
             }
         }
+        return out
     }
 
     /** Recognizes the text in a photo or screenshot. */
-    private fun readImage(file: File, name: String, reader: PageReader): Document {
+    private suspend fun readImage(file: File, name: String, reader: PageReader): Document {
         val bitmap = try {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
                 // ML Kit needs a bitmap it can read; large photos are scaled down to save memory.
@@ -201,12 +212,12 @@ class Importer(
         } catch (e: Exception) {
             throw ImportException("Can't open this image")
         }
-        val text = try {
+        val lines = try {
             reader.read(bitmap)
         } finally {
             bitmap.recycle()
         }
-        val doc = PdfTextCleaner.clean(name.substringBeforeLast('.'), listOf(text))
+        val doc = withTables { mode, tables -> PdfTextCleaner.clean(name.substringBeforeLast('.'), listOf(OcrLayout.text(lines, mode, tables))) }
         if (doc.isEmpty) throw ImportException("No text found in this image")
         return doc
     }

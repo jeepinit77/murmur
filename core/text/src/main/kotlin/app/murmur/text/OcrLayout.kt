@@ -1,6 +1,9 @@
 package app.murmur.text
 
+import app.murmur.web.TableMode
 import app.murmur.web.TableReader
+import app.murmur.web.TableSummarizer
+import org.jsoup.nodes.Element
 import java.util.IdentityHashMap
 
 /** One line of recognized text, where it sits on the page in pixels, and which block it came in. */
@@ -11,8 +14,8 @@ data class OcrLine(val text: String, val left: Int, val top: Int, val right: Int
 /**
  * Turns text recognition results into text to read. Recognition returns blocks of lines, and a
  * table comes back one column after another. Here lines that sit side by side in at least
- * [MIN_TABLE_ROWS] rows are read as a table instead, each value after its column heading, the
- * same way tables on web pages are read.
+ * [MIN_TABLE_ROWS] rows are treated as a table and follow the Tables setting, like tables on web
+ * pages: skipped, read row by row, or summarized.
  */
 object OcrLayout {
     /** Rows, header included, before side-by-side lines count as a table. */
@@ -25,21 +28,30 @@ object OcrLayout {
         val top get() = lines.minOf { it.top }
     }
 
-    /** The text in reading order: blocks separated by a blank line, a table as one sentence per row. */
-    fun text(lines: List<OcrLine>): String {
+    /**
+     * The text in reading order, blocks separated by a blank line, with each table replaced by
+     * the paragraphs [mode] and [summarizer] give it. A table isn't skipped when it holds most of
+     * the text, as in a screenshot of a table, since nothing else would be left to read.
+     */
+    fun text(lines: List<OcrLine>, mode: TableMode = TableMode.READ, summarizer: TableSummarizer = TableReader): String {
         val tables = tables(rows(lines.filter { it.text.isNotBlank() }))
+        val tableChars = tables.sumOf { t -> t.lines.sumOf { it.text.length } }
+        val skip = mode == TableMode.SKIP && tableChars * 2 < lines.sumOf { it.text.length }
         val tableOf = IdentityHashMap<OcrLine, Table>()
         tables.forEach { t -> t.lines.forEach { tableOf[it] = t } }
 
         val parts = ArrayList<String>()
         val done = HashSet<Table>()
         fun addTable(t: Table) {
-            if (!done.add(t)) return
+            if (!done.add(t) || skip) return
+            val table = html(t.rows)
+            val paragraphs = if (mode == TableMode.SUMMARIZE) summarizer.describe(table) else TableReader.describe(table)
+            if (paragraphs.isEmpty()) return
             // The text before a table, often its heading, ends so it isn't read into the table.
             parts.lastOrNull()?.let { last ->
                 if (!SENTENCE_END.containsMatchIn(last)) parts[parts.size - 1] = "$last."
             }
-            parts += describe(t.rows)
+            parts += paragraphs
         }
         for ((_, blockLines) in lines.groupBy { it.block }) {
             val before = StringBuilder()
@@ -142,24 +154,16 @@ object OcrLayout {
         return header.indices.minBy { c -> kotlin.math.abs((header[c].left + header[c].right) - (line.left + line.right)) }
     }
 
-    /** "Table.", then "Provider: Cursor. Public sale found: None." for each row, then "End of table." */
-    private fun describe(rows: List<List<String>>): List<String> {
-        val header = rows.first()
-        val body = rows.drop(1)
-        val out = ArrayList<String>()
-        out += if (body.size > TableReader.MAX_ROWS) "Table with ${body.size} rows." else "Table."
-        body.forEach { row ->
-            val line = row.mapIndexedNotNull { i, v ->
-                val h = header.getOrNull(i).orEmpty()
-                when {
-                    v.isEmpty() -> null
-                    h.isEmpty() -> v
-                    else -> "$h: $v"
-                }
-            }.joinToString(". ")
-            if (line.isNotBlank()) out += line.trimEnd('.') + "."
+    /** The rows as an HTML table, first row as the header, so web table reading and summaries apply. */
+    private fun html(rows: List<List<String>>): Element {
+        val table = Element("table")
+        val head = table.appendElement("thead").appendElement("tr")
+        rows.first().forEach { head.appendElement("th").text(it) }
+        val body = table.appendElement("tbody")
+        rows.drop(1).forEach { r ->
+            val tr = body.appendElement("tr")
+            r.forEach { tr.appendElement("td").text(it) }
         }
-        out += "End of table."
-        return out
+        return table
     }
 }

@@ -38,6 +38,32 @@ class OcrLayoutTest {
         assertEquals("Provider: Cursor. Public sale found: None.", paragraphs[6])
     }
 
+    @Test fun summarizeUsesTheSummarizer() {
+        val summarizer = app.murmur.web.TableSummarizer { t -> listOf("Table summary.", "Rows: ${t.select("tbody tr").size}.") }
+        val paragraphs = OcrLayout.text(screenshot(), app.murmur.web.TableMode.SUMMARIZE, summarizer).split("\n\n")
+        assertEquals(listOf("4. Major providers without confirmed\nBlack Friday sales.", "Table summary.", "Rows: 9."), paragraphs)
+    }
+
+    @Test fun skipKeepsATableThatIsMostOfTheImage() {
+        val text = OcrLayout.text(screenshot(), app.murmur.web.TableMode.SKIP)
+        assertEquals(true, text.contains("Provider: Cursor. Public sale found: None."))
+    }
+
+    @Test fun skipDropsASmallTableInLongerText() {
+        val prose = (0 until 6).map { i ->
+            OcrLine("A long line of ordinary text that keeps going on and on, number $i.", 20, 20 + i * 40, 900, 50 + i * 40, 0)
+        }
+        val table = listOf(
+            OcrLine("A", 20, 400, 40, 430, 1), OcrLine("B", 400, 400, 420, 430, 2),
+            OcrLine("1", 20, 450, 40, 480, 1), OcrLine("2", 400, 450, 420, 480, 2),
+            OcrLine("3", 20, 500, 40, 530, 1), OcrLine("4", 400, 500, 420, 530, 2),
+        )
+        val text = OcrLayout.text(prose + table, app.murmur.web.TableMode.SKIP)
+        assertEquals(false, text.contains("Table"))
+        assertEquals(false, text.contains("A: 1"))
+        assertEquals(true, text.contains("number 5."))
+    }
+
     @Test fun leavesOrdinaryTextAlone() {
         val lines = listOf(
             OcrLine("The first paragraph starts here and goes on", 20, 20, 700, 50, 0),
