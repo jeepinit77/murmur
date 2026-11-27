@@ -68,8 +68,11 @@ object PaywallDetector {
 /** Finds the next page of a multi-page article. */
 object Pagination {
     private val NEXT_TEXT = Regex("""^(next( page)?|next\s*[›»>→]|[›»→]|page suivante|siguiente|weiter)$""", RegexOption.IGNORE_CASE)
-    private val PAGE_PARAM = Regex("""([?&](?:page|pg|p)=)(\d+)""")
+    // "?p=" isn't here: WordPress uses it for a post's id, so "?p=2" is another post.
+    private val PAGE_PARAM = Regex("""([?&](?:page|pg|paged)=)(\d+)""")
     private val PAGE_PATH = Regex("""(/page/)(\d+)(/?)$""")
+    /** "/story/2/": WordPress and others put the page number at the end of the path. */
+    private val PATH_NUMBER = Regex("""(/)(\d{1,2})(/?)$""")
 
     fun nextPage(raw: HtmlDocument, url: String): String? {
         val host = UrlNormalizer.host(url) ?: return null
@@ -87,8 +90,36 @@ object Pagination {
         val current = UrlNormalizer.key(url)
         return candidates.firstOrNull { c ->
             c.startsWith("http") && UrlNormalizer.host(c)?.removePrefix("www.") == host.removePrefix("www.") &&
-                UrlNormalizer.key(c) != current && !c.contains("#")
+                UrlNormalizer.key(c) != current && !c.contains("#") && isNextPageOf(c, url)
         }
+    }
+
+    /**
+     * True when [candidate] is the page after [url] of the same article: the same address apart
+     * from a page number that is one higher (2 when [url] has none). A "next" link to a different
+     * post, which blogs often have, is not.
+     */
+    fun isNextPageOf(candidate: String, url: String): Boolean {
+        val (stem, page) = splitPage(candidate)
+        val (currentStem, currentPage) = splitPage(url)
+        return page != null && stem == currentStem && page == (currentPage ?: 1) + 1
+    }
+
+    /** The address without its page number (compared loosely), and the page number if it has one. */
+    private fun splitPage(url: String): Pair<String, Int?> {
+        val u = url.substringBefore('#')
+        val query = u.substringAfter('?', "")
+        val path = u.substringBefore('?')
+        fun loose(p: String, q: String) =
+            p.lowercase().replace(Regex("^https?://(www\\.)?"), "").trimEnd('/') + if (q.isEmpty()) "" else "?$q"
+        PAGE_PARAM.find(u)?.let { m ->
+            val rest = query.split('&').filterNot { PAGE_PARAM.matches("&$it") || PAGE_PARAM.matches("?$it") }.joinToString("&")
+            return loose(path, rest) to m.groupValues[2].toIntOrNull()
+        }
+        (PAGE_PATH.find(path) ?: PATH_NUMBER.find(path))?.let { m ->
+            return loose(path.removeRange(m.range), query) to m.groupValues[2].toIntOrNull()
+        }
+        return loose(path, query) to null
     }
 
     /** The address of page N+1 when the current address carries a page number. */

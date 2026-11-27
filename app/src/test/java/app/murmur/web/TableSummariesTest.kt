@@ -156,5 +156,6 @@ class TableSummariesTest {
         )
         assertEquals("Rain varies a lot between cities.", TableSummaries.clean("Rain varies a lot between cities"))
         assertNull(TableSummaries.clean("  ## "))
+        assertEquals("Cities with rain > 50 mm use max_rain.", TableSummaries.clean("> Cities with rain > 50 mm use `max_rain`."))
     }
 }

@@ -171,6 +171,110 @@ class WebImportTest {
         )
     }
 
+    private fun describe(html: String) = TableReader.describe(org.jsoup.Jsoup.parse(html).selectFirst("table")!!)
+
+    @Test fun spannedCellsLineUpWithTheirHeadings() {
+        val table = "<table><thead><tr><th rowspan='2'>Region</th><th colspan='2'>2026</th></tr>" +
+            "<tr><th>Q1</th><th>Q2</th></tr></thead>" +
+            "<tbody><tr><td rowspan='2'>West</td><td>10</td><td>12</td></tr><tr><td>11</td><td>13</td></tr>" +
+            "<tr><td colspan='2'>Closed</td><td>9</td></tr></tbody>" +
+            "<tfoot><tr><td>Total</td><td>21</td><td>34</td></tr></tfoot></table>"
+        assertEquals(
+            listOf(
+                "Table.",
+                "Region: West. 2026, Q1: 10. 2026, Q2: 12.",
+                "Region: West. 2026, Q1: 11. 2026, Q2: 13.",
+                "Region: Closed. 2026, Q2: 9.",
+                "Region: Total. 2026, Q1: 21. 2026, Q2: 34.",
+                "End of table.",
+            ),
+            describe(table),
+        )
+    }
+
+    @Test fun footersComeLastAndIconCellsUseTheirLabels() {
+        val table = "<table><thead><tr><th>Plan</th><th>Backups</th></tr></thead>" +
+            "<tfoot><tr><td>Note</td><td>Prices in USD</td></tr></tfoot>" +
+            "<tbody><tr><td>Free</td><td><img src='x.svg' alt='No'></td></tr><tr><td>Pro</td><td><span aria-label='Yes'></span></td></tr></tbody></table>"
+        assertEquals(
+            listOf("Table.", "Plan: Free. Backups: No.", "Plan: Pro. Backups: Yes.", "Plan: Note. Backups: Prices in USD.", "End of table."),
+            describe(table),
+        )
+    }
+
+    @Test fun twoColumnTablesWithoutHeadingsReadAsNamesAndValues() {
+        assertEquals(
+            listOf("Table.", "Weight: 2 pounds.", "Color: Red.", "End of table."),
+            describe("<table><tr><td>Weight</td><td>2 pounds</td></tr><tr><td>Color:</td><td>Red</td></tr></table>"),
+        )
+    }
+
+    @Test fun dataTablesWithParagraphsInCellsArentLayout() {
+        val withHeadings = org.jsoup.Jsoup.parse("<table><tr><th>Step</th><th>Detail</th></tr><tr><td>1</td><td><p>Mix it.</p></td></tr></table>").selectFirst("table")!!
+        assertFalse(TableReader.isLayout(withHeadings))
+        val layout = org.jsoup.Jsoup.parse("<table><tr><td><p>Left column.</p></td><td><p>Right column.</p></td></tr></table>").selectFirst("table")!!
+        assertTrue(TableReader.isLayout(layout))
+    }
+
+    @Test fun inlineCodeStaysInItsSentence() {
+        val html = page(para(2) + "<p>Call <code>fetch(\n  url)</code> to start, then wait.</p>" + para(2, "After"))
+        val text = all(WebArticleExtractor.extract("https://a.com/x", html).document)
+        assertTrue(text.toString(), text.any { it.startsWith("Call fetch(") && it.endsWith("to start, then wait.") })
+    }
+
+    @Test fun wrappedCodeBlocksGetOneNoticeAndNoLineNumbers() {
+        val block = "<div class='highlight'><pre><code>a()\nb()</code></pre></div>"
+        val html = page(para(2) + block + block + para(2, "After"))
+        val notice = all(WebArticleExtractor.extract("https://a.com/x", html, ExtractOptions(code = CodeMode.NOTICE)).document)
+        assertEquals(notice.toString(), 1, notice.count { it == ExtractOptions.CODE_NOTICE })
+        val gutter = "<table class='rouge-table'><tr><td class='gutter'><pre>1\n2</pre></td><td class='code'><pre>x = 1\ny = 2</pre></td></tr></table>"
+        val read = app.murmur.text.HtmlText.toDocument(org.jsoup.Jsoup.parse(gutter).body(), "T", code = CodeMode.READ).chapters.single().paragraphs
+        assertEquals(listOf("x = 1", "y = 2"), read)
+    }
+
+    @Test fun preformattedProseIsReadAsText() {
+        val poem = "<pre>The fog comes\non little cat feet.\n\nIt sits looking\nover harbor and city.</pre>"
+        val text = all(WebArticleExtractor.extract("https://a.com/x", page(para(2) + poem + para(2, "After"))).document)
+        assertTrue(text.toString(), "The fog comes on little cat feet." in text)
+        assertTrue(text.toString(), "It sits looking over harbor and city." in text)
+    }
+
+    @Test fun tableFigureCaptionsSayTable() {
+        val figure = "<figure><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table><figcaption>Results</figcaption></figure>"
+        val read = all(WebArticleExtractor.extract("https://a.com/x", page(para(2) + figure + para(2, "After")), ExtractOptions(readCaptions = true, tables = TableMode.READ)).document)
+        assertTrue(read.toString(), "Table: Results." in read)
+    }
+
+    @Test fun footnotesAreLeftOut() {
+        val notes = "<section class='footnotes'><ol><li id='fn1'>A source. <a href='#fnref1'>↩</a></li></ol></section>"
+        val text = all(WebArticleExtractor.extract("https://a.com/x", page(para(3) + notes)).document)
+        assertFalse(text.toString(), text.any { "A source" in it })
+        val references = para(3) + "<h2>References</h2><p>Smith, J. (2020). A book about this sentence and more words.</p>"
+        assertFalse(all(WebArticleExtractor.extract("https://a.com/x", page(references)).document).any { "Smith, J." in it })
+    }
+
+    @Test fun aTitleWordedDifferentlyIsntReadTwice() {
+        assertTrue(ArticleShaper.sameTitle("Why cats purr, explained", "Why Cats Purr, Explained by Science"))
+        assertTrue(ArticleShaper.sameTitle("Why Cats Purr", "Why cats purr"))
+        assertFalse(ArticleShaper.sameTitle("Cats", "Why cats purr and what it means"))
+    }
+
+    @Test fun oneStrayH2DoesntHideH3Sections() {
+        val html = page("<h2>A quick overview</h2>" + para(1) + "<h3>First part</h3>" + para(2) + "<h3>Second part</h3>" + para(2, "Later"))
+        val doc = WebArticleExtractor.extract("https://a.com/x", html, ExtractOptions(headingsAsChapters = true)).document
+        assertTrue(doc.chapters.map { it.title }.toString(), doc.chapters.map { it.title }.containsAll(listOf("First part", "Second part")))
+    }
+
+    @Test fun nextPostLinksArentNextPages() {
+        assertFalse(Pagination.isNextPageOf("https://blog.com/another-post/", "https://blog.com/my-post/"))
+        assertFalse(Pagination.isNextPageOf("https://blog.com/?p=124", "https://blog.com/?p=123"))
+        assertTrue(Pagination.isNextPageOf("https://blog.com/my-post/2/", "https://blog.com/my-post/"))
+        assertTrue(Pagination.isNextPageOf("https://a.com/story?id=5&page=3", "https://a.com/story?page=2&id=5"))
+        assertFalse(Pagination.isNextPageOf("https://a.com/story?page=5", "https://a.com/story?page=2"))
+        val html = page(para(4), "<title>T</title><link rel='next' href='/another-post/'>")
+        assertNull(WebArticleExtractor.extract("https://a.com/my-post/", html).nextPageUrl)
+    }
+
     @Test fun codeBlocksFollowTheCodeSetting() {
         val html = page(para(2) + "<pre><code>val x = 1\nprintln(x)</code></pre><pre>more()</pre>" + para(2, "After"))
         val skip = all(WebArticleExtractor.extract("https://a.com/x", html).document)

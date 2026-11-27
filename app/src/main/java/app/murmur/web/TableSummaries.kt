@@ -57,7 +57,9 @@ object TableSummaries {
     private const val TIMEOUT_MS = 30_000L
     private const val MAX_SENTENCES = 5
 
-    private val MARKDOWN = Regex("""[*_#`>]+""")
+    // Bold and heading markers, backticks and quote markers; "_" and ">" inside text ("values > 50",
+    // "max_speed") stay.
+    private val MARKDOWN = Regex("""[*#`]+|(?m)^\s*>\s?""")
     private val BULLET = Regex("""(?m)^\s*(?:[-•]|\d+[.)])\s+""")
     private val PREAMBLE = Regex("""^(?:here(?:'s| is) (?:a |the )?(?:short |brief )?summary[^:]*:|summary:)\s*""", RegexOption.IGNORE_CASE)
     private val SENTENCE_END = Regex("""(?<=[.!?])\s+""")

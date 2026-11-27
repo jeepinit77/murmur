@@ -53,7 +53,23 @@ class WebImporter(
         }
 
         onStage(STAGE_LOADING)
-        val page = fetcher.fetch(url)
+        var page = try {
+            fetcher.fetch(url)
+        } catch (e: ImportException) {
+            // Bot checks (Cloudflare and the like) answer a plain download with 403, 429 or 503 but
+            // let a browser through: try the page in the off-screen browser before giving up.
+            if (e.httpStatus !in BOT_CHECK_STATUSES) throw e
+            return renderedOnly(url, keys, options, titleHint, onStage) ?: throw e
+        }
+        // A page that only redirects with <meta http-equiv="refresh">: follow it once.
+        if (page.isHtml && page.bytes.size < META_REFRESH_MAX_BYTES) {
+            metaRefreshTarget(page.text(), page.finalUrl)?.let { target ->
+                runCatching { fetcher.fetch(target) }.getOrNull()?.let {
+                    keys += UrlNormalizer.key(page.finalUrl)
+                    page = it
+                }
+            }
+        }
         keys += UrlNormalizer.key(page.finalUrl)
         // Short links (t.co, reddit.com/r/x/s/…) only reveal a supported site after the redirect.
         if (page.finalUrl != url) {
@@ -101,6 +117,41 @@ class WebImporter(
         document = followPages(document, article, options, onStage)
         val icons = runCatching { SiteIconLinks.find(page.text(), page.finalUrl) }.getOrDefault(emptyList())
         return done(document, keys, article.canonicalUrl, page.finalUrl, icons)
+    }
+
+    /** The page as the off-screen browser shows it, for sites that refuse a plain download. */
+    private suspend fun renderedOnly(
+        url: String,
+        keys: MutableSet<String>,
+        options: ExtractOptions,
+        titleHint: String?,
+        onStage: (String) -> Unit,
+    ): WebImport? {
+        onStage(STAGE_RENDERING)
+        val rendered = try {
+            renderer.render(url)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Render failed", e)
+            null
+        } ?: return null
+        val article = extract(rendered.url, { rendered.html }, options, titleHint, null, onStage)
+        // A sign-in or "checking your browser" page isn't the article.
+        if (article.document.isEmpty || article.quality.needsRender || article.quality.wordCount < MIN_WORDS) return null
+        keys += UrlNormalizer.key(rendered.url)
+        val icons = runCatching { SiteIconLinks.find(rendered.html, rendered.url) }.getOrDefault(emptyList())
+        return done(article.document, keys, article.canonicalUrl, rendered.url, icons)
+    }
+
+    /** Where `<meta http-equiv="refresh" content="0; url=…">` sends the page, if it redirects soon. */
+    private fun metaRefreshTarget(html: String, base: String): String? {
+        val meta = org.jsoup.Jsoup.parse(html, base).select("meta[http-equiv]")
+            .firstOrNull { it.attr("http-equiv").equals("refresh", ignoreCase = true) } ?: return null
+        val m = META_REFRESH.find(meta.attr("content")) ?: return null
+        if ((m.groupValues[1].toDoubleOrNull() ?: 0.0) > META_REFRESH_MAX_DELAY) return null
+        val target = runCatching { java.net.URL(java.net.URL(base), m.groupValues[2].trim('\'', '"', ' ')).toString() }.getOrNull()
+        return target?.takeIf { it.startsWith("http") && UrlNormalizer.key(it) != UrlNormalizer.key(base) }
     }
 
     private suspend fun extract(
@@ -196,6 +247,10 @@ class WebImporter(
         private const val TAG = "MurmurWeb"
         const val MAX_PAGES = 10
         private const val MIN_WORDS = 30
+        private val BOT_CHECK_STATUSES = setOf(403, 429, 503)
+        private const val META_REFRESH_MAX_BYTES = 20_000
+        private const val META_REFRESH_MAX_DELAY = 5.0
+        private val META_REFRESH = Regex("""^\s*([\d.]+)\s*[;,]\s*url\s*=\s*(.+)$""", RegexOption.IGNORE_CASE)
         const val STAGE_LOADING = "Loading page"
         const val STAGE_RENDERING = "Rendering page"
         const val STAGE_TABLES = "Summarizing tables"

@@ -28,7 +28,8 @@ object BoilerplateStripper {
     private val END_SECTIONS = Regex(
         """^(related( articles| stories| posts| reading)?|read (more|next)|more (from|on|stories).{0,40}|recommended( for you| reading)?|""" +
             """you (may|might) also like|share this( (post|article|story))?|comments?|most (popular|read)|popular (posts|stories)|""" +
-            """trending( now)?|latest (news|stories)|sponsored( content)?|up next)$""",
+            """trending( now)?|latest (news|stories)|sponsored( content)?|up next|""" +
+            """(foot|end)?notes|references|sources|citations|bibliography|works cited)$""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -55,8 +56,16 @@ object BoilerplateStripper {
     private val PRONUNCIATION = Regex("""\s*\((?:[^()]*?(?:/[^/()]{2,60}/|\[[^\]]*ˈ[^\]]*]|ⓘ|listen|pronounced)[^()]*?)\)""")
     private val EDIT_MARK = Regex("""\s*\[edit]""", RegexOption.IGNORE_CASE)
 
+    /** Footnote and endnote lists, and the links back from them, read at the end otherwise. */
+    private const val FOOTNOTES =
+        ".footnotes, .footnote-list, section.footnotes, ol.footnotes, [role=doc-endnotes], [role=doc-footnote], " +
+            "a[role=doc-backlink], .footnote-backref, .footnote-back, .reversefootnote, a[href^='#fnref']"
+    private val BACK_LINK = Regex("""^[↩↑^⤴]\uFE0E?$""")
+
     /** Strips noise elements before extraction. */
     fun stripDom(root: Element) {
+        root.select(FOOTNOTES).remove()
+        root.select("a").forEach { if (BACK_LINK.matches(it.text().trim())) it.remove() }
         root.select(NOISE.joinToString(", ")).forEach { el ->
             if (el.parent() != null && (el.text().length < SMALL_TEXT || el.selectFirst("form, input, button") != null)) el.remove()
         }

@@ -3,6 +3,8 @@ package app.murmur.web
 import app.murmur.text.Chapter
 import app.murmur.text.Document
 import app.murmur.text.HtmlParagraphs
+import app.murmur.text.HtmlText
+import app.murmur.text.MarkdownText
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -81,10 +83,14 @@ object WikipediaHandler : SiteHandler {
         }
         val chapters = ArrayList<Chapter>()
         for ((i, section) in sections.withIndex()) {
+            // Newer Wikipedia HTML wraps each heading in div.mw-heading.
+            val wrapper = section.children().firstOrNull { it.hasClass("mw-heading") }
             val heading = section.children().firstOrNull { it.normalName().matches(Regex("h[1-6]")) }
+                ?: wrapper?.selectFirst("h1, h2, h3, h4, h5, h6")
             val headingText = heading?.text()?.trim()
             if (headingText != null && headingText.lowercase() in END_SECTIONS) continue
             heading?.remove()
+            if (heading != null) wrapper?.takeIf { it.text().isBlank() }?.remove()
             ArticleShaper.applyOptions(section, options, tables)
             if (i == 0 || headingText == null) {
                 val lines = ArticleShaper.clean(HtmlParagraphs.extract(section))
@@ -139,7 +145,7 @@ object RedditHandler : SiteHandler {
                 if (line.isNotBlank()) add("$line.")
             }
             if (post.bool("is_self") == false) post.str("domain")?.let { add("Link to $it.") }
-            addAll(markdownParagraphs(post.str("selftext").orEmpty()))
+            addAll(redditParagraphs(post.str("selftext").orEmpty(), options, tables))
         }
         val chapters = arrayListOf(Chapter(null, first))
         val comments = root.getOrNull(1)?.jsonObject?.data()?.children().orEmpty()
@@ -150,8 +156,8 @@ object RedditHandler : SiteHandler {
             val name = c.str("author") ?: "someone"
             val paragraphs = ArrayList<String>()
             paragraphs += "Comment by $name"
-            paragraphs += markdownParagraphs(c.str("body").orEmpty())
-            addReplies(c, depth = 2, out = paragraphs)
+            paragraphs += redditParagraphs(c.str("body").orEmpty(), options, tables)
+            addReplies(c, depth = 2, out = paragraphs, options = options, tables = tables)
             chapters += Chapter("Comment by $name", paragraphs)
         }
         val doc = Document(
@@ -161,16 +167,26 @@ object RedditHandler : SiteHandler {
         return WebArticle(doc)
     }
 
-    private fun addReplies(comment: JsonObject, depth: Int, out: MutableList<String>) {
+    private fun addReplies(comment: JsonObject, depth: Int, out: MutableList<String>, options: ExtractOptions, tables: TableSummarizer) {
         if (depth > SiteHandlers.MAX_DEPTH) return
         val replies = (comment["replies"] as? JsonObject)?.data()?.children().orEmpty()
             .filter { it.kind() == "t1" }.map { it.data() }.filter(::isReadable).take(SiteHandlers.MAX_REPLIES)
         replies.forEach { r ->
             out += "Reply from ${r.str("author") ?: "someone"}:"
-            out += markdownParagraphs(r.str("body").orEmpty())
-            addReplies(r, depth + 1, out)
+            out += redditParagraphs(r.str("body").orEmpty(), options, tables)
+            addReplies(r, depth + 1, out, options, tables)
         }
     }
+
+    /** Reddit Markdown, with code blocks and tables following the Code blocks and Tables settings. */
+    private fun redditParagraphs(md: String, options: ExtractOptions, tables: TableSummarizer): List<String> {
+        if (!HAS_BLOCKS.containsMatchIn(md)) return markdownParagraphs(md)
+        val cleaned = md.replace(Regex("""~~(.+?)~~"""), "$1").replace("&nbsp;", " ").replace("&#x200B;", "")
+        return HtmlText.paragraphs(MarkdownText.toHtml(cleaned), options.tables, tables, options.code)
+    }
+
+    /** Code fences, indented code or a pipe table. */
+    private val HAS_BLOCKS = Regex("""(?m)^(```|~~~|    \S|\|.*\|\s*$)""")
 
     private fun isReadable(c: JsonObject): Boolean =
         c.str("author") !in SKIP_AUTHORS && c.str("body")?.trim() !in SKIP_BODIES && !c.str("body").isNullOrBlank()
@@ -197,15 +213,15 @@ object HackerNewsHandler : SiteHandler {
                     .takeIf { it.isNotEmpty() }?.let { add(it.joinToString(". ") + ".") }
             }
             item.str("url")?.let { link -> UrlNormalizer.displayHost(link)?.let { add("Link to $it.") } }
-            addAll(htmlParagraphs(item.str("text")))
+            addAll(htmlParagraphs(item.str("text"), options, tables))
         }
         val chapters = arrayListOf(Chapter(null, first))
         val threads = children(item).filter(::isReadable).sortedByDescending(::descendants).take(SiteHandlers.MAX_THREADS)
         threads.forEach { c ->
             val name = c.str("author") ?: "someone"
             val paragraphs = arrayListOf("Comment by $name")
-            paragraphs += htmlParagraphs(c.str("text"))
-            addReplies(c, depth = 2, out = paragraphs)
+            paragraphs += htmlParagraphs(c.str("text"), options, tables)
+            addReplies(c, depth = 2, out = paragraphs, options = options, tables = tables)
             chapters += Chapter("Comment by $name", paragraphs)
         }
         val doc = Document(
@@ -215,12 +231,12 @@ object HackerNewsHandler : SiteHandler {
         return WebArticle(doc)
     }
 
-    private fun addReplies(c: JsonObject, depth: Int, out: MutableList<String>) {
+    private fun addReplies(c: JsonObject, depth: Int, out: MutableList<String>, options: ExtractOptions, tables: TableSummarizer) {
         if (depth > SiteHandlers.MAX_DEPTH) return
         children(c).filter(::isReadable).sortedByDescending(::descendants).take(SiteHandlers.MAX_REPLIES).forEach { r ->
             out += "Reply from ${r.str("author") ?: "someone"}:"
-            out += htmlParagraphs(r.str("text"))
-            addReplies(r, depth + 1, out)
+            out += htmlParagraphs(r.str("text"), options, tables)
+            addReplies(r, depth + 1, out, options, tables)
         }
     }
 
@@ -230,8 +246,10 @@ object HackerNewsHandler : SiteHandler {
 
     private fun isReadable(o: JsonObject) = !o.str("author").isNullOrBlank() && !o.str("text").isNullOrBlank()
 
-    private fun htmlParagraphs(html: String?): List<String> =
-        if (html.isNullOrBlank()) emptyList() else HtmlParagraphs.extract(Jsoup.parseBodyFragment(html.replace("<p>", "\n<p>")).body())
+    /** A comment's HTML, with code blocks following the Code blocks setting. */
+    private fun htmlParagraphs(html: String?, options: ExtractOptions, tables: TableSummarizer): List<String> =
+        if (html.isNullOrBlank()) emptyList()
+        else HtmlText.paragraphs(Jsoup.parseBodyFragment(html.replace("<p>", "\n<p>")).body(), options.tables, tables, options.code)
 }
 
 internal object PageMetadataDates {
