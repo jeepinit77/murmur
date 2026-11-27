@@ -15,8 +15,12 @@ object HtmlParagraphs {
     )
     private val SKIP = setOf(
         "script", "style", "noscript", "svg", "nav", "head", "title", "iframe", "button",
-        "form", "input", "select", "textarea", "math", "sup", "rt", "rp",
+        "form", "input", "select", "textarea", "math", "rt", "rp",
     )
+    private val ORDINAL_SUFFIX = Regex("""^(st|nd|rd|th|er|re|e|ème|o|a)$""", RegexOption.IGNORE_CASE)
+    private val NUMBER = Regex("""^[-−]?\d{1,3}$""")
+    private val NOTE_CLASS = Regex("""ref|note|foot|cite""", RegexOption.IGNORE_CASE)
+    private const val SUPERSCRIPT_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
     private val HEADINGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
 
     fun extract(root: Element): List<String> {
@@ -39,6 +43,7 @@ object HtmlParagraphs {
                     val tag = child.normalName()
                     when {
                         tag in SKIP -> Unit
+                        tag == "sup" -> superscript(child, inline)
                         tag == "br" -> inline.append(' ')
                         tag in BLOCK -> {
                             flush(out, inline)
@@ -50,6 +55,28 @@ object HtmlParagraphs {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Footnote markers are left out ("word¹" reads as "word"), but ordinals keep their ending
+     * ("1st") and exponents become superscript digits ("10⁶", "m²"), which [SpeechText] reads.
+     */
+    private fun superscript(sup: Element, inline: StringBuilder) {
+        val text = sup.text().trim()
+        val isNote = sup.selectFirst("a") != null || NOTE_CLASS.containsMatchIn(sup.className() + " " + sup.id())
+        if (isNote || text.isEmpty()) return
+        val before = inline.trimEnd()
+        val previous = before.lastOrNull()
+        when {
+            ORDINAL_SUFFIX.matches(text) && previous?.isDigit() == true -> inline.append(text)
+            // After a number, a bracket, a variable or a short unit ("x", "km"); after a longer
+            // word it's a footnote number.
+            NUMBER.matches(text) && previous != null && inline.lastOrNull()?.isWhitespace() != true &&
+                (previous.isDigit() || previous == ')' || before.takeLastWhile { it.isLetter() }.length in 1..2) ->
+                inline.append(text.map { c -> if (c.isDigit()) SUPERSCRIPT_DIGITS[c - '0'] else '⁻' }.joinToString(""))
+            // Anything else (footnote numbers after a word, symbols like †) is a marker.
+            else -> Unit
         }
     }
 

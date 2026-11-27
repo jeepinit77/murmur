@@ -18,7 +18,12 @@ class ImportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val retryable = (e as? ImportException)?.retryable ?: true
+            // Network problems are worth another try; a page that can't be parsed isn't.
+            val retryable = when (e) {
+                is ImportException -> e.retryable
+                is java.io.IOException -> true
+                else -> false
+            }
             if (retryable && runAttemptCount < MAX_ATTEMPTS) return Result.retry()
             applicationContext.container.library.setStatus(id, DocStatus.FAILED, e.message ?: "Couldn't load the page")
             Result.failure()

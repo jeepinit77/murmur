@@ -1,5 +1,6 @@
 package app.murmur.text
 
+import app.murmur.web.CodeMode
 import app.murmur.web.PrecomputedTableSummaries
 import app.murmur.web.TableMode
 import app.murmur.web.TableRecorder
@@ -110,6 +111,27 @@ class MarkdownTextTest {
             paragraphs(text, TableMode.READ),
         )
         assertEquals(listOf("Prices below.", "That's all."), paragraphs(text, TableMode.SKIP))
+    }
+
+    @Test fun tabIndentedParagraphsArentATable() {
+        val text = "\tIt was late.\n\tShe left the house."
+        assertEquals(listOf("It was late.", "She left the house."), paragraphs(text, TableMode.READ))
+    }
+
+    @Test fun markdownCodeBlocksFollowTheCodeSetting() {
+        val md = "Run this:\n\n```kotlin\nval x = 1\nprintln(x)\n```\n\nThat's **all**."
+        fun read(code: CodeMode) = PlainText.toDocument(md, "T", TableMode.READ, code = code).chapters.single().paragraphs
+        assertEquals(listOf("Run this:", "That's all."), read(CodeMode.SKIP))
+        assertEquals(listOf("Run this:", "A code block appears here.", "That's all."), read(CodeMode.NOTICE))
+        assertEquals(listOf("Run this:", "val x = 1", "println(x)", "That's all."), read(CodeMode.READ))
+    }
+
+    @Test fun superscriptsKeepExponentsAndOrdinalsButDropFootnotes() {
+        val html = "<p>An area of 5 m<sup>2</sup> and 10<sup>6</sup> cells, on the 1<sup>st</sup> try." +
+            "<sup><a href='#n1'>1</a></sup> Proven<sup>2</sup> too.</p>"
+        val text = HtmlText.toDocument(org.jsoup.Jsoup.parse(html).body(), "T").chapters.single().paragraphs.single()
+        assertEquals("An area of 5 m² and 10⁶ cells, on the 1st try. Proven too.", text)
+        assertEquals("An area of 5 m squared and 10 to the power of 6 cells", SpeechText.normalize("An area of 5 m² and 10⁶ cells"))
     }
 
     @Test fun htmlTablesFollowTheSetting() {

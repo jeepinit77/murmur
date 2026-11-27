@@ -16,6 +16,7 @@ import app.murmur.text.PdfTextCleaner
 import app.murmur.text.PlainText
 import app.murmur.text.OcrLayout
 import app.murmur.text.OcrLine
+import app.murmur.web.CodeMode
 import app.murmur.web.TableAi
 import app.murmur.web.TableMode
 import app.murmur.web.TableSummaries
@@ -23,6 +24,7 @@ import app.murmur.web.TableSummarizer
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -64,21 +66,25 @@ class Importer(
 
     /** Shared or pasted text. Links are handled by [Imports.link] before this is called. */
     suspend fun fromText(text: String, subject: String? = null): Imported {
-        val doc = withTables { mode, tables -> PlainText.toDocument(text, subject, mode, tables) }
+        val doc = withTables { mode, tables, code -> PlainText.toDocument(text, subject, mode, tables, code) }
         if (doc.isEmpty) throw ImportException("Nothing to read")
         return Imported(doc, "Shared text", KIND_TEXT)
     }
 
     suspend fun fromHtml(html: String, subject: String?): Imported {
-        val doc = withTables { mode, tables -> HtmlText.toDocument(Jsoup.parse(html).body(), subject, mode, tables) }
+        val doc = withTables { mode, tables, code -> HtmlText.toDocument(Jsoup.parse(html).body(), subject, mode, tables, code) }
+        if (doc.isEmpty) throw ImportException("Nothing to read")
         return Imported(doc, "Shared text", KIND_TEXT)
     }
 
-    /** Runs [parse] off the main thread with the Tables setting, summarizing tables when that's chosen and possible. */
-    private suspend fun withTables(parse: (TableMode, TableSummarizer) -> Document): Document {
+    /**
+     * Runs [parse] off the main thread with the Tables and Code blocks settings, summarizing tables
+     * when that's chosen and possible.
+     */
+    private suspend fun withTables(parse: (TableMode, TableSummarizer, CodeMode) -> Document): Document {
         val options = settings.extractOptions()
         return TableSummaries.extract(options, tableAi, defer = { doc, later -> doc.copy(pendingTables = later) }) { tables ->
-            withContext(Dispatchers.Default) { parse(options.tables, tables) }
+            withContext(Dispatchers.Default) { parse(options.tables, tables, options.code) }
         }
     }
 
@@ -107,7 +113,7 @@ class Importer(
                 keepingFile(ext, ::copyTo) { Imported(readImage(it, name, reader), name, KIND_IMAGE, original = it) }
             }
             mime == "application/epub+zip" || lower.endsWith(".epub") -> withTempFile(".epub", ::copyTo) { tmp ->
-                val doc = withTables { mode, tables -> EpubParser.parse(tmp, mode, tables) }
+                val doc = withTables { mode, tables, code -> EpubParser.parse(tmp, mode, tables, code) }
                 if (doc.isEmpty) throw ImportException("This book has no readable text (it may be DRM-protected)")
                 Imported(doc, name, KIND_EPUB)
             }
@@ -115,7 +121,7 @@ class Importer(
                 fromHtml(decodeText(open().use { readCapped(it, name) }, html = true), name.substringBeforeLast('.'))
             else -> {
                 val text = decodeText(open().use { readCapped(it, name) }, html = false)
-                val doc = withTables { mode, tables -> PlainText.toDocument(text, name.substringBeforeLast('.'), mode, tables) }
+                val doc = withTables { mode, tables, code -> PlainText.toDocument(text, name.substringBeforeLast('.'), mode, tables, code) }
                 if (doc.isEmpty) throw ImportException("Nothing to read in $name")
                 Imported(doc, name, KIND_TEXT)
             }
@@ -137,7 +143,14 @@ class Importer(
             pdfBoxReady = true
         }
         // Temp files rather than memory for the parsed PDF, so large PDFs don't run out of memory.
-        PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly()).use { pdf ->
+        val loaded = try {
+            PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly())
+        } catch (e: InvalidPasswordException) {
+            throw ImportException("This PDF is password-protected")
+        } catch (e: IOException) {
+            throw ImportException("This PDF can't be read. It may be damaged.")
+        }
+        loaded.use { pdf ->
             val stripper = PDFTextStripper().apply { sortByPosition = true }
             val pages = (1..pdf.numberOfPages).map { page ->
                 stripper.startPage = page
@@ -146,18 +159,24 @@ class Importer(
             }.toMutableList()
             val scanned = pages.indices.filter { i -> pages[i].count { it.isLetterOrDigit() } < MIN_PAGE_CHARS }
             val recognized = if (scanned.isNotEmpty() && pageReader != null) recognizePages(file, scanned, pageReader) else emptyMap()
+            // Null when the pages couldn't be drawn for text recognition (an encrypted PDF, for example).
+            val unreadableScans = recognized == null
             val title = pdf.documentInformation?.title?.takeIf { it.isNotBlank() } ?: name.substringBeforeLast('.')
-            val doc = if (recognized.isEmpty()) {
+            val doc = if (recognized.isNullOrEmpty()) {
                 PdfTextCleaner.clean(title, pages)
             } else {
-                withTables { mode, tables ->
+                withTables { mode, tables, _ ->
                     val text = pages.mapIndexed { i, page -> recognized[i]?.let { OcrLayout.text(it, mode, tables) } ?: page }
                     PdfTextCleaner.clean(title, text)
                 }
             }
             if (doc.isEmpty) {
                 throw ImportException(
-                    if (pageReader != null) "No text found in this PDF" else "This PDF has no text layer (it may be a scan)",
+                    when {
+                        pageReader == null -> "This PDF has no text layer (it may be a scan)"
+                        unreadableScans -> "The scanned pages in this PDF can't be read"
+                        else -> "No text found in this PDF"
+                    },
                 )
             }
             return doc.copy(author = pdf.documentInformation?.author?.takeIf { it.isNotBlank() })
@@ -168,7 +187,7 @@ class Importer(
      * Reads pages [indices] by drawing each page and recognizing the text in it, for scanned PDFs
      * (or scanned pages in an otherwise digital PDF). Returns each page's lines by page index.
      */
-    private fun recognizePages(file: File, indices: List<Int>, reader: PageReader): Map<Int, List<OcrLine>> {
+    private fun recognizePages(file: File, indices: List<Int>, reader: PageReader): Map<Int, List<OcrLine>>? {
         if (indices.size > MAX_SCANNED_PAGES) {
             throw ImportException("This scanned PDF has too many pages to read (over $MAX_SCANNED_PAGES)")
         }
@@ -177,7 +196,7 @@ class Importer(
             PdfRenderer(fd)
         } catch (e: Exception) {
             fd.close()
-            return emptyMap() // Encrypted or unusual PDFs: keep whatever text was found.
+            return null // Encrypted or unusual PDFs: keep whatever text was found.
         }
         val out = HashMap<Int, List<OcrLine>>()
         renderer.use {
@@ -207,7 +226,9 @@ class Importer(
                 // ML Kit needs a bitmap it can read; large photos are scaled down to save memory.
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val longest = maxOf(info.size.width, info.size.height)
-                if (longest > MAX_IMAGE_PX) decoder.setTargetSampleSize(Integer.highestOneBit(longest / MAX_IMAGE_PX * 2 - 1).coerceAtLeast(1))
+                var sample = 1
+                while (longest / sample > MAX_IMAGE_PX) sample *= 2
+                if (sample > 1) decoder.setTargetSampleSize(sample)
             }
         } catch (e: Exception) {
             throw ImportException("Can't open this image")
@@ -217,7 +238,7 @@ class Importer(
         } finally {
             bitmap.recycle()
         }
-        val doc = withTables { mode, tables -> PdfTextCleaner.clean(name.substringBeforeLast('.'), listOf(OcrLayout.text(lines, mode, tables))) }
+        val doc = withTables { mode, tables, _ -> PdfTextCleaner.clean(name.substringBeforeLast('.'), listOf(OcrLayout.text(lines, mode, tables))) }
         if (doc.isEmpty) throw ImportException("No text found in this image")
         return doc
     }

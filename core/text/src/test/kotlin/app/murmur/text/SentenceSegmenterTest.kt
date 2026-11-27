@@ -9,6 +9,22 @@ class SentenceSegmenterTest {
 
     private fun pieces(text: String) = seg.sentenceRanges(text).map { text.substring(it.first, it.last + 1) }
 
+    @Test fun abbreviationsThatCanEndASentence() {
+        assertEquals(listOf("We bought apples, pears, etc.", "Then we left."), pieces("We bought apples, pears, etc. Then we left."))
+        assertEquals(listOf("It moved to the U.S.", "The rest stayed."), pieces("It moved to the U.S. The rest stayed."))
+        assertEquals(listOf("The U.S. Army arrived."), pieces("The U.S. Army arrived."))
+        assertEquals(listOf("See No. 5 on the list."), pieces("See No. 5 on the list."))
+        assertEquals(listOf("We met at 5 p.m.", "Then we ate."), pieces("We met at 5 p.m. Then we ate."))
+    }
+
+    @Test fun singleLettersAndNames() {
+        assertEquals(listOf("John F. Kennedy spoke."), pieces("John F. Kennedy spoke."))
+        assertEquals(listOf("It ended World War I.", "Then came peace."), pieces("It ended World War I. Then came peace."))
+        assertEquals(listOf("We chose Plan B.", "Next, we waited."), pieces("We chose Plan B. Next, we waited."))
+        assertEquals(listOf("Smith et al. found it."), pieces("Smith et al. found it."))
+        assertEquals(listOf("Dr. Jones and Capt. Hook came."), pieces("Dr. Jones and Capt. Hook came."))
+    }
+
     @Test fun splitsSentences() {
         assertEquals(
             listOf("Hello there.", "How are you?", "Fine!"),

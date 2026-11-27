@@ -57,8 +57,9 @@ class SentenceSegmenter(
         var current = ranges[0]
         for (i in 1 until ranges.size) {
             val piece = text.substring(current.first, current.last + 1).trimEnd()
-            val lastWord = piece.substringAfterLast(' ').lowercase(locale)
-            if (lastWord in ABBREVIATIONS || INITIAL.matches(lastWord)) {
+            val lastWord = piece.substringAfterLast(' ')
+            val next = text.substring(ranges[i].first, ranges[i].last + 1).trimStart()
+            if (continuesAfter(lastWord, next)) {
                 current = current.first..ranges[i].last
             } else {
                 out += current
@@ -67,6 +68,25 @@ class SentenceSegmenter(
         }
         out += current
         return out
+    }
+
+    /**
+     * True when the full stop of [word] doesn't end the sentence. Titles ("Dr.") and abbreviations
+     * that come before something ("e.g.", "Fig.") never end one. Abbreviations that can end a
+     * sentence ("etc.", "U.S.", "p.m.") and single letters ("J.", "B.") continue only when the
+     * [next] piece starts in lowercase, with a digit, or with a capitalized word that doesn't
+     * usually start a sentence: "John F. Kennedy", "No. 5", but "Plan B. Next" and "World War I. Then".
+     */
+    private fun continuesAfter(word: String, next: String): Boolean {
+        val bare = word.trimStart('(', '"', '“', '\'')
+        if (bare in TITLES || bare.lowercase(locale) in ALWAYS_BEFORE) return true
+        val ambiguous = bare.lowercase(locale) in CAN_END || INITIAL.matches(bare)
+        if (!ambiguous) return false
+        val first = next.firstOrNull() ?: return false
+        if (first.isLowerCase() || first.isDigit()) return true
+        if (!first.isUpperCase()) return false
+        val nextWord = next.takeWhile { it.isLetter() }.lowercase(locale)
+        return nextWord !in SENTENCE_STARTERS
     }
 
     private fun splitLong(text: String, range: IntRange): List<IntRange> {
@@ -95,12 +115,28 @@ class SentenceSegmenter(
     }
 
     companion object {
-        private val INITIAL = Regex("^\\(?[a-z]\\.$")
-        private val ABBREVIATIONS = setOf(
-            "mr.", "mrs.", "ms.", "dr.", "prof.", "sr.", "jr.", "st.", "vs.", "etc.",
-            "e.g.", "i.e.", "no.", "fig.", "approx.", "dept.", "inc.", "ltd.", "co.",
-            "jan.", "feb.", "mar.", "apr.", "jun.", "jul.", "aug.", "sep.", "sept.",
-            "oct.", "nov.", "dec.", "u.s.", "u.k.", "gen.", "gov.", "sen.", "rep.", "mt.",
+        /** A single letter with a full stop: an initial, or a letter used as a name ("Plan B."). */
+        private val INITIAL = Regex("^[A-Za-z]\\.$")
+        /** Titles before a name, in their usual case (so "dr." in a sentence about drives isn't one). */
+        private val TITLES = setOf(
+            "Mr.", "Mrs.", "Ms.", "Dr.", "Prof.", "Sr.", "Jr.", "St.", "Gen.", "Gov.", "Sen.", "Rep.",
+            "Mt.", "Lt.", "Col.", "Capt.", "Rev.", "Sgt.", "Hon.", "Pres.",
+            "Jan.", "Feb.", "Mar.", "Apr.", "Jun.", "Jul.", "Aug.", "Sep.", "Sept.", "Oct.", "Nov.", "Dec.",
+        )
+        /** Abbreviations that come before what they refer to, so they don't end a sentence. */
+        private val ALWAYS_BEFORE = setOf(
+            "vs.", "e.g.", "i.e.", "cf.", "fig.", "figs.", "approx.", "dept.", "al.", "pp.", "vol.", "ch.", "ca.",
+        )
+        /** Abbreviations that can also end a sentence. */
+        private val CAN_END = setOf(
+            "etc.", "no.", "inc.", "ltd.", "co.", "corp.", "u.s.", "u.k.", "a.m.", "p.m.", "ph.d.", "ave.", "rd.", "jr.",
+        )
+        /** Capitalized words that usually start a new sentence rather than continue a name. */
+        private val SENTENCE_STARTERS = setOf(
+            "the", "a", "an", "it", "its", "this", "that", "these", "those", "then", "there", "they", "their",
+            "he", "she", "his", "her", "we", "our", "you", "your", "i", "in", "on", "at", "but", "and", "so",
+            "or", "if", "when", "after", "before", "next", "however", "meanwhile", "as", "for", "what", "why",
+            "how", "who", "now", "today", "yesterday", "also", "still", "yet", "while", "since", "because",
         )
 
         private val CLAUSE_PUNCT = charArrayOf(';', ':', ',', '—', '–', ')')

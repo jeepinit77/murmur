@@ -70,7 +70,7 @@ class WebImporter(
             page.isPlainText -> {
                 val title = titleHint ?: WebArticleExtractor.slugTitle(page.finalUrl)
                 val doc = TableSummaries.extract(options, tableAi, { onStage(STAGE_TABLES) }, { d, later -> d.copy(pendingTables = later) }) { tables ->
-                    withContext(Dispatchers.Default) { PlainText.toDocument(page.text(), title, options.tables, tables) }
+                    withContext(Dispatchers.Default) { PlainText.toDocument(page.text(), title, options.tables, tables, options.code) }
                 }
                 if (doc.isEmpty) throw ImportException(NO_TEXT)
                 return WebImport(Imported(doc, page.finalUrl, Importer.KIND_TEXT), keys.toList())

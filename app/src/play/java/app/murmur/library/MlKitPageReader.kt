@@ -28,7 +28,7 @@ class MlKitPageReader : PageReader {
                     retryable = true,
                 )
             }
-            throw ImportException("Couldn't read the text in this PDF")
+            throw ImportException("Couldn't recognize the text")
         }
         var n = 0
         return result.textBlocks.flatMapIndexed { b, block ->

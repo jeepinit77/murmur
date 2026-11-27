@@ -1,5 +1,6 @@
 package app.murmur.text
 
+import app.murmur.web.CodeMode
 import app.murmur.web.TableMode
 import app.murmur.web.TableReader
 import app.murmur.web.TableSummarizer
@@ -23,10 +24,11 @@ object PlainText {
         title: String? = null,
         tables: TableMode = TableMode.READ,
         summarizer: TableSummarizer = TableReader,
+        code: CodeMode = CodeMode.READ,
     ): Document {
         val normalized = text.replace("\r\n", "\n")
         val paragraphs = when {
-            MarkdownText.looksLikeMarkdown(normalized) -> HtmlText.paragraphs(MarkdownText.toHtml(normalized), tables, summarizer)
+            MarkdownText.looksLikeMarkdown(normalized) -> HtmlText.paragraphs(MarkdownText.toHtml(normalized), tables, summarizer, code)
             TAB_ROW.containsMatchIn(normalized) -> withTabTables(normalized, tables, summarizer)
             else -> paragraphs(normalized)
         }
@@ -67,7 +69,10 @@ object PlainText {
         return lengths.max() - lengths.min() > 40
     }
 
-    /** Turns runs of two or more lines with the same number of tabs into tables; the rest is ordinary text. */
+    /**
+     * Turns runs of three or more lines with the same number of tabs into tables; the rest is
+     * ordinary text. (Two lines aren't enough: tab-indented paragraphs would become tables.)
+     */
     private fun withTabTables(text: String, tables: TableMode, summarizer: TableSummarizer): List<String> {
         val body = Element("body")
         val lines = text.lines()
@@ -81,7 +86,7 @@ object PlainText {
             val tabs = lines[i].count { it == '\t' }
             var end = i
             if (tabs > 0) while (end + 1 < lines.size && lines[end + 1].count { it == '\t' } == tabs) end++
-            if (tabs > 0 && end > i) {
+            if (tabs > 0 && end >= i + MIN_TAB_ROWS - 1) {
                 flushText()
                 val table = body.appendElement("table")
                 for ((n, line) in lines.subList(i, end + 1).withIndex()) {
@@ -101,4 +106,5 @@ object PlainText {
     private val SENTENCE_END = Regex("""[.!?…:]["”’)\]]*$""")
     private val LIST_ITEM = Regex("""^([-*•]|\d+[.)])\s""")
     private val TAB_ROW = Regex("""(?m)^[^\t\n]*\t[^\n]*\n[^\t\n]*\t""")
+    private const val MIN_TAB_ROWS = 3
 }

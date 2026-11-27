@@ -97,7 +97,7 @@ internal object ArticleShaper {
         }
     }
 
-    private fun applyCode(root: Element, mode: CodeMode) {
+    fun applyCode(root: Element, mode: CodeMode) {
         val blocks = root.select("pre") + root.select("code").filter { it.closest("pre") == null && it.wholeText().contains('\n') }
         blocks.forEach { block ->
             if (block.parent() == null) return@forEach

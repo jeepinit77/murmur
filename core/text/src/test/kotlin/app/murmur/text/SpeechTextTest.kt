@@ -5,6 +5,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpeechTextTest {
+    @Test fun aLinkAtTheEndOfASentenceKeepsTheFullStop() {
+        assertEquals("Read it at link to example dot com.", SpeechText.normalize("Read it at https://example.com."))
+        assertEquals("See link to a dot org, then go.", SpeechText.normalize("See www.a.org, then go."))
+    }
+
+    @Test fun symbolsThatArentMarkdownStay() {
+        assertEquals("C# is a language.", SpeechText.normalize("C# is a language."))
+        assertEquals("5 * 3 is 15", SpeechText.normalize("5 * 3 is 15"))
+        assertEquals("Define __init__ first.", SpeechText.normalize("Define __init__ first."))
+        assertEquals("An important point", SpeechText.normalize("An *important* point"))
+        assertEquals("Title", SpeechText.normalize("## Title"))
+        assertEquals("Run make now", SpeechText.normalize("Run `make` now"))
+    }
+
+    @Test fun rangesInCodeAndEllipses() {
+        assertEquals("for i in 1..10", SpeechText.normalize("for i in 1..10"))
+        assertEquals("Wait! what?", SpeechText.normalize("Wait!!! what??"))
+        assertEquals("Well, I think so.", SpeechText.normalize("Well... I think so."))
+        assertEquals("And then.", SpeechText.normalize("And then…"))
+    }
+
+    @Test fun subtractionIsntARange() {
+        assertEquals("10 minus 3 = 7", SpeechText.normalize("10 - 3 = 7"))
+        assertEquals("pages 10 to 12", SpeechText.normalize("pages 10 - 12"))
+    }
+
     @Test fun normalizesUrlsAndSymbols() {
         assertEquals(
             "See link to example dot com and 50 percent off",

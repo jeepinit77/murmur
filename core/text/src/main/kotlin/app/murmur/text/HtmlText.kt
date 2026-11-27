@@ -1,6 +1,7 @@
 package app.murmur.text
 
 import app.murmur.web.ArticleShaper
+import app.murmur.web.CodeMode
 import app.murmur.web.TableMode
 import app.murmur.web.TableReader
 import app.murmur.web.TableShaping
@@ -15,10 +16,12 @@ object HtmlText {
         title: String? = null,
         tables: TableMode = TableMode.READ,
         summarizer: TableSummarizer = TableReader,
-    ): Document = PlainText.fromParagraphs(paragraphs(root, tables, summarizer), title)
+        code: CodeMode = CodeMode.READ,
+    ): Document = PlainText.fromParagraphs(paragraphs(root, tables, summarizer, code), title)
 
-    /** The readable paragraphs of [root] after applying the Tables setting. */
-    fun paragraphs(root: Element, tables: TableMode, summarizer: TableSummarizer = TableReader): List<String> {
+    /** The readable paragraphs of [root] after applying the Code blocks and Tables settings. */
+    fun paragraphs(root: Element, tables: TableMode, summarizer: TableSummarizer = TableReader, code: CodeMode = CodeMode.READ): List<String> {
+        ArticleShaper.applyCode(root, code)
         TableShaping.apply(root, tables, summarizer)
         return ArticleShaper.unmark(HtmlParagraphs.extract(root))
     }
