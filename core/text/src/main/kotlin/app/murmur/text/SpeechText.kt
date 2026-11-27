@@ -9,6 +9,12 @@ object SpeechText {
     private val BRACKET_REF = Regex("""\[\d+(,\s*\d+)*]""") // citation markers like [12]
     private val WHITESPACE = Regex("""\s+""")
     private val REPEATED_PUNCT = Regex("""([!?.]){2,}""")
+    // A dash used as punctuation: spaced ("word - word", "word – word"), doubled ("word--word") or
+    // an em dash. Hyphenated words ("well-known") and ranges ("1-5") are left alone.
+    private val DASH = Regex("""\s+[-–—]+\s+|\s*—\s*|(?<=\w)--+(?=\w)""")
+    private val SPACED_RANGE = Regex("""(?<=\d)\s+[-–]\s+(?=\d)""") // "10 – 12"
+    // An attribution dash before a name ("-Trump", "— Mark Twain"), but not a negative number.
+    private val LEADING_DASH = Regex("""^[-–—]+\s*(?=\p{L})""")
 
     /** Normalizes text for a TTS model: drops URLs/markup noise, expands a few symbols. */
     fun normalize(text: String): String {
@@ -23,6 +29,10 @@ object SpeechText {
             .replace('“', '"').replace('”', '"')
             .replace('‘', '\'').replace('’', '\'')
         t = REPEATED_PUNCT.replace(t) { it.value.first().toString() }
+        // Some voices read a dash aloud ("minus", "dash"); a comma gives the pause it stands for.
+        t = LEADING_DASH.replace(t.trimStart(), "")
+        t = SPACED_RANGE.replace(t, " to ")
+        t = DASH.replace(t, ", ")
         return WHITESPACE.replace(t, " ").trim()
     }
 

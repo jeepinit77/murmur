@@ -14,6 +14,21 @@ class SpeechTextTest {
         assertEquals("Bold text", SpeechText.normalize("**Bold** text"))
     }
 
+    @Test fun dashesBecomePauses() {
+        assertEquals(
+            "Minnesota, and the people are calling for it, corruption.",
+            SpeechText.normalize("Minnesota - and the people are calling for it - corruption."),
+        )
+        assertEquals("Trump", SpeechText.normalize("-Trump"))
+        assertEquals("Mark Twain", SpeechText.normalize("— Mark Twain"))
+        assertEquals("It was late, too late.", SpeechText.normalize("It was late—too late."))
+        assertEquals("It was late, too late.", SpeechText.normalize("It was late -- too late."))
+        assertEquals("It was late, too late.", SpeechText.normalize("It was late--too late."))
+        assertEquals("A well-known, 1-5 page memo", SpeechText.normalize("A well-known, 1-5 page memo"))
+        assertEquals("-5 degrees", SpeechText.normalize("-5 degrees"))
+        assertEquals("Pages 10 to 12", SpeechText.normalize("Pages 10 – 12"))
+    }
+
     @Test fun fastStartSplitsAtFirstClause() {
         val text = "When the morning came, the travellers packed their bags and set off along the old road toward the hills."
         val parts = SpeechText.splitForFastStart(text)
