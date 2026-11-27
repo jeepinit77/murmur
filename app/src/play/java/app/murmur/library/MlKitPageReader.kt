@@ -1,6 +1,8 @@
 package app.murmur.library
 
 import android.graphics.Bitmap
+import app.murmur.text.OcrLayout
+import app.murmur.text.OcrLine
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.common.InputImage
@@ -29,6 +31,18 @@ class MlKitPageReader : PageReader {
             }
             throw ImportException("Couldn't read the text in this PDF")
         }
-        return result.textBlocks.joinToString("\n\n") { block -> block.lines.joinToString("\n") { it.text } }
+        val blocks = result.textBlocks
+        if (blocks.any { b -> b.lines.any { it.boundingBox == null } }) {
+            return blocks.joinToString("\n\n") { block -> block.lines.joinToString("\n") { it.text } }
+        }
+        // Positions let a table be read row by row instead of one column after another.
+        return OcrLayout.text(
+            blocks.flatMapIndexed { b, block ->
+                block.lines.map { line ->
+                    val box = line.boundingBox!!
+                    OcrLine(line.text, box.left, box.top, box.right, box.bottom, b)
+                }
+            },
+        )
     }
 }
