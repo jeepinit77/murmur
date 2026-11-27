@@ -224,6 +224,7 @@ private fun ReaderScreenBody(
     val c = context.container
     val scope = rememberCoroutineScope()
     var chaptersOpen by remember { mutableStateOf(false) }
+    var detailsId by remember { mutableStateOf<String?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var reloading by remember { mutableStateOf(false) }
     val reader = c.reader
@@ -606,17 +607,19 @@ private fun ReaderScreenBody(
                                     })
                                 }
                             }
-                            if (meta != null && meta.original != null && !meta.source.startsWith("http")) {
+                            if (meta != null && hasOriginal(context, meta)) {
                                 DropdownMenuItem(text = { Text("Open original") }, onClick = {
                                     menuOpen = false
                                     openOriginal(context, meta)
                                 })
                             }
-                            if (meta != null && meta.source.startsWith("http")) {
-                                DropdownMenuItem(text = { Text("Open original") }, onClick = {
+                            if (meta != null) {
+                                DropdownMenuItem(text = { Text("Details") }, onClick = {
                                     menuOpen = false
-                                    openOriginal(context, meta)
+                                    detailsId = meta.id
                                 })
+                            }
+                            if (meta != null && meta.source.startsWith("http")) {
                                 if (meta.isWeb) {
                                     DropdownMenuItem(text = { Text("Reload") }, onClick = {
                                         menuOpen = false
@@ -832,11 +835,15 @@ private fun ReaderScreenBody(
                         onVoices = onVoices,
                         source = playing?.source,
                         kind = playing?.kind,
+                        meta = playing,
+                        onDetails = { playing?.let { detailsId = it.id } },
                     )
                 }
             }
         }
     }
+
+    detailsId?.let { c.library.meta(it) }?.let { DetailsSheet(it, onDismiss = { detailsId = null }) }
 
     if (chaptersOpen && current != null) {
         ChapterSheet(

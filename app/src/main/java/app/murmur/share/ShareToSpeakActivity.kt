@@ -15,6 +15,7 @@ import app.murmur.playback.PlaybackService
 import app.murmur.playback.ShareAction
 import app.murmur.playback.SpeakRequest
 import app.murmur.library.DocMeta
+import app.murmur.library.Origin
 import app.murmur.settings.SavedPageMode
 import app.murmur.settings.ShareMode
 import kotlinx.coroutines.runBlocking
@@ -43,7 +44,7 @@ class ShareToSpeakActivity : Activity() {
 
     /** Returns true when [start] took over, which closes this screen itself once it's done. */
     private fun handle(intent: Intent): Boolean {
-        val request = parse(intent)
+        val request = parse(intent, this)
         if (request == null) {
             Toast.makeText(this, R.string.nothing_to_read, Toast.LENGTH_SHORT).show()
             return false
@@ -143,8 +144,26 @@ class ShareToSpeakActivity : Activity() {
 
         private const val TAG = "ShareToSpeak"
 
-        /** The text, link or file shared in [intent], if there is one. */
-        fun parse(intent: Intent): SpeakRequest? {
+        /** Marks the Read aloud shortcut's clipboard text, sent by Murmur itself. */
+        const val EXTRA_FROM_CLIPBOARD = "app.murmur.extra.FROM_CLIPBOARD"
+
+        /**
+         * The text, link or file shared in [intent], if there is one, with how it arrived and the
+         * app that sent it to [activity].
+         */
+        fun parse(intent: Intent, activity: Activity): SpeakRequest? {
+            val request = parseContent(intent) ?: return null
+            val clipboard = intent.getBooleanExtra(EXTRA_FROM_CLIPBOARD, false) && Origin.fromSelf(activity)
+            val via = when {
+                clipboard -> Origin.CLIPBOARD
+                intent.action == Intent.ACTION_PROCESS_TEXT -> Origin.SELECTION
+                intent.action == Intent.ACTION_VIEW -> Origin.OPENED
+                else -> Origin.SHARED
+            }
+            return request.copy(via = via, sharedFrom = if (clipboard) null else Origin.senderName(activity))
+        }
+
+        private fun parseContent(intent: Intent): SpeakRequest? {
             val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: intent.getStringExtra(Intent.EXTRA_TITLE)
             return when (intent.action) {
                 Intent.ACTION_PROCESS_TEXT ->

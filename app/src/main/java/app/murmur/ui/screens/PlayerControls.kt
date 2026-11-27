@@ -53,6 +53,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.outlined.Info
+import app.murmur.library.DocMeta
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.FastForward
@@ -132,6 +135,9 @@ fun NowPlayingBar(
     onOpen: (() -> Unit)? = null,
     source: String? = null,
     kind: String? = null,
+    /** The library item playing, for the source line and Details in the expanded player. */
+    meta: DocMeta? = null,
+    onDetails: (() -> Unit)? = null,
 ) {
     BackHandler(enabled = expanded) { onExpandedChange(false) }
     val current = content?.takeIf { it.docId == state.docId }
@@ -190,6 +196,10 @@ fun NowPlayingBar(
                             overflow = TextOverflow.Ellipsis,
                         )
                         StatusLine(state, current, showDetails = !expanded)
+                        if (expanded && meta != null && meta.id == state.docId) SourceLine(meta)
+                    }
+                    if (expanded && meta != null && meta.id == state.docId && onDetails != null) {
+                        IconButton(onClick = onDetails) { Icon(Icons.Outlined.Info, "Details") }
                     }
                     AnimatedVisibility(
                         visible = !expanded,
@@ -235,6 +245,43 @@ fun NowPlayingBar(
             ) {
                 ExpandedControls(state, current, reader, rewindSeconds, onVoices)
             }
+        }
+    }
+}
+
+/** The site or file the item came from; tapping it opens the original when there is one. */
+@Composable
+private fun SourceLine(meta: DocMeta) {
+    val context = LocalContext.current
+    val name = sourceName(meta) ?: return
+    val canOpen = hasOriginal(context, meta)
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .padding(top = 2.dp)
+            .then(
+                if (canOpen) {
+                    Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(onClickLabel = "Open original", role = Role.Button) { openOriginal(context, meta) }
+                } else Modifier,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            name,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (canOpen) colors.primary else colors.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (canOpen) {
+            Icon(
+                Icons.AutoMirrored.Filled.OpenInNew, null,
+                tint = colors.primary,
+                modifier = Modifier.padding(start = 4.dp).size(14.dp),
+            )
         }
     }
 }

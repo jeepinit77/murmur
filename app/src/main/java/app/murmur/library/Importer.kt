@@ -37,7 +37,7 @@ data class Imported(
     val document: Document,
     val source: String,
     val kind: String,
-    /** A copy of the imported file (PDF or image) for Open original; the library keeps it. */
+    /** A copy of the imported file (PDF, EPUB, HTML or image) for Open original; the library keeps it. */
     val original: File? = null,
 )
 
@@ -112,13 +112,17 @@ class Importer(
                 val ext = IMAGE_EXTENSIONS.firstOrNull { lower.endsWith(it) } ?: ".${mime.substringAfter('/').ifBlank { "jpg" }}"
                 keepingFile(ext, ::copyTo) { Imported(readImage(it, name, reader), name, KIND_IMAGE, original = it) }
             }
-            mime == "application/epub+zip" || lower.endsWith(".epub") -> withTempFile(".epub", ::copyTo) { tmp ->
-                val doc = withTables { mode, tables, code -> EpubParser.parse(tmp, mode, tables, code) }
+            mime == "application/epub+zip" || lower.endsWith(".epub") -> keepingFile(".epub", ::copyTo) { file ->
+                val doc = withTables { mode, tables, code -> EpubParser.parse(file, mode, tables, code) }
                 if (doc.isEmpty) throw ImportException("This book has no readable text (it may be DRM-protected)")
-                Imported(doc, name, KIND_EPUB)
+                Imported(doc, name, KIND_EPUB, original = file)
             }
-            mime == "text/html" || lower.endsWith(".html") || lower.endsWith(".htm") ->
-                fromHtml(decodeText(open().use { readCapped(it, name) }, html = true), name.substringBeforeLast('.'))
+            mime == "text/html" || lower.endsWith(".html") || lower.endsWith(".htm") -> {
+                val bytes = open().use { readCapped(it, name) }
+                keepingFile(".html", { it.writeBytes(bytes) }) { file ->
+                    fromHtml(decodeText(bytes, html = true), name.substringBeforeLast('.')).copy(source = name, original = file)
+                }
+            }
             else -> {
                 val text = decodeText(open().use { readCapped(it, name) }, html = false)
                 val doc = withTables { mode, tables, code -> PlainText.toDocument(text, name.substringBeforeLast('.'), mode, tables, code) }

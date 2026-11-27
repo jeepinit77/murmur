@@ -125,6 +125,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import app.murmur.library.LibraryStore
+import app.murmur.library.Origin
 import app.murmur.library.SearchHit
 import app.murmur.text.Snippet
 import androidx.compose.foundation.background
@@ -181,6 +182,8 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
     var addMenu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) } // "text" | "url"
+    // The item whose Details sheet is open.
+    var detailsId by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var stage by remember { mutableStateOf<String?>(null) }
     val speed by c.settings.speed.collectAsStateWithLifecycle()
@@ -281,7 +284,7 @@ fun LibraryScreen(
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) doImport { c.imports.save(c.importer.fromUri(uri)) }
+        if (uri != null) doImport { c.imports.withOrigin(Origin.PICKER) { c.imports.save(c.importer.fromUri(uri)) } }
     }
 
     Scaffold(
@@ -393,6 +396,8 @@ fun LibraryScreen(
                     onOpen = onNowPlaying,
                     source = meta?.source,
                     kind = meta?.kind,
+                    meta = meta,
+                    onDetails = { meta?.let { detailsId = it.id } },
                 )
             }
         },
@@ -409,7 +414,7 @@ fun LibraryScreen(
                     link = link,
                     onAdd = {
                         clipboardLink = null
-                        doImport { onStage -> c.imports.link(link.url, link.titleHint, onStage) }
+                        doImport { onStage -> c.imports.withOrigin(Origin.CLIPBOARD) { c.imports.link(link.url, link.titleHint, onStage) } }
                     },
                     onDismiss = {
                         c.settings.dismissedClipboardKey = UrlNormalizer.key(link.url)
@@ -530,6 +535,7 @@ fun LibraryScreen(
                                 }
                             },
                             onOpenOriginal = { openOriginal(context, doc) },
+                            onDetails = { detailsId = doc.id },
                             onSignIn = { context.startActivity(SiteSignInActivity.intent(context, doc.source, doc.id)) },
                             onSetFinished = { done -> c.library.setFinished(doc.id, done) },
                             onDelete = { deleteItems(listOf(doc.id), "Deleted “${doc.title}”") },
@@ -540,6 +546,8 @@ fun LibraryScreen(
         }
     }
 
+    detailsId?.let { id -> docs.firstOrNull { it.id == id } }?.let { DetailsSheet(it, onDismiss = { detailsId = null }) }
+
     when (dialog) {
         "text" -> TextInputDialog(
             title = "Paste text",
@@ -547,7 +555,7 @@ fun LibraryScreen(
             initial = clipboardText(context),
             singleLine = false,
             onDismiss = { dialog = null },
-            onConfirm = { text -> dialog = null; doImport { onStage -> c.imports.text(text, onStage = onStage) } },
+            onConfirm = { text -> dialog = null; doImport { onStage -> c.imports.withOrigin(Origin.PASTED) { c.imports.text(text, onStage = onStage) } } },
         )
         "url" -> TextInputDialog(
             title = "Web page link",
@@ -558,7 +566,7 @@ fun LibraryScreen(
             onConfirm = { url ->
                 dialog = null
                 val fixed = if (url.trim().startsWith("http")) url.trim() else "https://${url.trim()}"
-                doImport { onStage -> c.imports.link(fixed, onStage = onStage) }
+                doImport { onStage -> c.imports.withOrigin(Origin.LINK) { c.imports.link(fixed, onStage = onStage) } }
             },
         )
     }
@@ -934,6 +942,7 @@ private fun DocRow(
     onLongClick: (() -> Unit)? = null,
     onReload: () -> Unit = {},
     onOpenOriginal: () -> Unit = {},
+    onDetails: () -> Unit = {},
     onSignIn: () -> Unit = {},
     onSetFinished: (Boolean) -> Unit = {},
     /** Null hides the More options menu, as in search results. */
@@ -942,6 +951,7 @@ private fun DocRow(
     matchCount: Int = 0,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier
@@ -1040,9 +1050,10 @@ private fun DocRow(
                     if (doc.isWeb && doc.status == DocStatus.READY) {
                         DropdownMenuItem(text = { Text("Reload") }, onClick = { menu = false; onReload() })
                     }
-                    if (doc.source.startsWith("http") || doc.original != null) {
+                    if (hasOriginal(context, doc)) {
                         DropdownMenuItem(text = { Text("Open original") }, onClick = { menu = false; onOpenOriginal() })
                     }
+                    DropdownMenuItem(text = { Text("Details") }, onClick = { menu = false; onDetails() })
                     if (doc.source.startsWith("http")) {
                         DropdownMenuItem(text = { Text("Sign in to site") }, onClick = { menu = false; onSignIn() })
                     }
@@ -1110,7 +1121,7 @@ fun openInBrowser(context: Context, url: String) {
     }.onFailure { Toast.makeText(context, "No app can open this link", Toast.LENGTH_SHORT).show() }
 }
 
-private fun sourceLabel(source: String): String =
+internal fun sourceLabel(source: String): String =
     if (source.startsWith("http")) source.removePrefix("https://").removePrefix("http://").removePrefix("www.").substringBefore('/')
     else source
 

@@ -56,8 +56,12 @@ data class DocMeta(
     val siteName: String? = null,
     /** Has tables waiting to be summarized when the on-device model can run. */
     val pendingTables: Boolean = false,
-    /** File name of the imported PDF or image in the originals folder, for Open original. */
+    /** File name of the imported file (PDF, EPUB, HTML or image) in the originals folder, for Open original. */
     val original: String? = null,
+    /** How it was added: one of the [Origin] values, or null for items added before this was recorded. */
+    val via: String? = null,
+    /** The name of the app it was shared from, when Android said which one. */
+    val sharedFrom: String? = null,
 ) {
     val isWeb: Boolean get() = kind == Importer.KIND_WEB && source.startsWith("http")
 }
@@ -221,6 +225,20 @@ class LibraryStore(context: Context, private val scope: CoroutineScope) {
             val list = _docs.value.map { if (it.id == id) it.copy(status = status, error = error) else it }
             writeIndex(list)
             _docs.value = list
+        }
+    }
+
+    /** Records how item [id] was added, unless that's already known. */
+    suspend fun setOrigin(id: String, via: String, sharedFrom: String?): DocMeta? = withContext(Dispatchers.IO) {
+        loaded.await()
+        mutex.withLock {
+            val old = _docs.value.firstOrNull { it.id == id } ?: return@withContext null
+            if (old.via != null) return@withContext old
+            val meta = old.copy(via = via, sharedFrom = sharedFrom)
+            val list = _docs.value.map { if (it.id == id) meta else it }
+            writeIndex(list)
+            _docs.value = list
+            meta
         }
     }
 

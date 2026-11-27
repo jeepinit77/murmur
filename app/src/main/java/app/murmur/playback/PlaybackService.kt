@@ -318,7 +318,10 @@ class PlaybackService : MediaSessionService() {
 }
 
 /** Brings a shared item into the library (or finds the saved copy of a shared link). */
-suspend fun SpeakRequest.import(context: Context, onStage: (String) -> Unit, importAgain: Boolean = false): Imports.Outcome {
+suspend fun SpeakRequest.import(context: Context, onStage: (String) -> Unit, importAgain: Boolean = false): Imports.Outcome =
+    context.container.imports.withOrigin(via ?: app.murmur.library.Origin.SHARED, sharedFrom) { importContent(context, onStage, importAgain) }
+
+private suspend fun SpeakRequest.importContent(context: Context, onStage: (String) -> Unit, importAgain: Boolean): Imports.Outcome {
     val c = context.container
     return when {
         uri != null -> {
@@ -375,6 +378,10 @@ data class SpeakRequest(
     /** For a link already in the library: fetch it again and replace the saved copy. */
     val importAgain: Boolean = false,
     val action: ShareAction = ShareAction.READ,
+    /** How it reached Murmur ([app.murmur.library.Origin]); null means shared. */
+    val via: String? = null,
+    /** The name of the app that sent it, when known. */
+    val sharedFrom: String? = null,
 ) {
     /**
      * The same request with a shared file copied into Murmur's cache. The permission to read a
@@ -408,6 +415,8 @@ data class SpeakRequest(
             .putString(EXTRA_ACTION, action.name)
             .putString(EXTRA_SHARED_FILE, sharedFile)
             .putString(EXTRA_URI, uri?.toString())
+            .putString(EXTRA_VIA, via)
+            .putString(EXTRA_SHARED_FROM, sharedFrom)
         // Short text and HTML go inline; anything longer goes through a cache file.
         if (text != null && text.length < MAX_DATA_TEXT) b.putString(EXTRA_TEXT, text)
         else b.putString(EXTRA_TEXT_FILE, textFile ?: text?.let { writeCacheFile(context, it, "txt") })
@@ -433,6 +442,8 @@ data class SpeakRequest(
         mime?.let { intent.putExtra(EXTRA_MIME, it) }
         if (importAgain) intent.putExtra(EXTRA_IMPORT_AGAIN, true)
         intent.putExtra(EXTRA_ACTION, action.name)
+        via?.let { intent.putExtra(EXTRA_VIA, it) }
+        sharedFrom?.let { intent.putExtra(EXTRA_SHARED_FROM, it) }
         html?.let {
             // Only the file's name for long pages: the service looks for it in the cache folder, nowhere else.
             if (it.length > MAX_INLINE) intent.putExtra(EXTRA_HTML_FILE, writeCacheFile(context, it, "html"))
@@ -481,6 +492,8 @@ data class SpeakRequest(
         private val UNSAFE_NAME_CHARS = Regex("[^A-Za-z0-9._ -]")
         private const val EXTRA_IMPORT_AGAIN = "import_again"
         private const val EXTRA_ACTION = "share_action"
+        private const val EXTRA_VIA = "via"
+        private const val EXTRA_SHARED_FROM = "shared_from"
         private const val MAX_INLINE = 200_000
         private val SHARE_FILE_NAME = Regex("share-\\d+\\.txt")
 
@@ -500,6 +513,8 @@ data class SpeakRequest(
                 sharedFile = data.getString(EXTRA_SHARED_FILE),
                 importAgain = data.getBoolean(EXTRA_IMPORT_AGAIN, false),
                 action = runCatching { ShareAction.valueOf(data.getString(EXTRA_ACTION) ?: "") }.getOrDefault(ShareAction.SAVE),
+                via = data.getString(EXTRA_VIA),
+                sharedFrom = data.getString(EXTRA_SHARED_FROM),
             )
             return if (r.isEmpty()) null else r
         }
@@ -517,6 +532,8 @@ data class SpeakRequest(
                 importAgain = intent.getBooleanExtra(EXTRA_IMPORT_AGAIN, false),
                 action = runCatching { ShareAction.valueOf(intent.getStringExtra(EXTRA_ACTION) ?: "") }
                     .getOrDefault(ShareAction.READ),
+                via = intent.getStringExtra(EXTRA_VIA),
+                sharedFrom = intent.getStringExtra(EXTRA_SHARED_FROM),
             )
             return if (r.isEmpty()) null else r
         }

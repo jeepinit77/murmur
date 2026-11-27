@@ -71,7 +71,7 @@ class ShareOptionsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val request = ShareToSpeakActivity.parse(intent)
+        val request = ShareToSpeakActivity.parse(intent, this)
         if (request == null) {
             Toast.makeText(this, R.string.nothing_to_read, Toast.LENGTH_SHORT).show()
             finish()

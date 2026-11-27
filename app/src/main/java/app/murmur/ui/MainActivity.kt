@@ -32,6 +32,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import app.murmur.container
 import app.murmur.playback.PlaybackService
+import app.murmur.library.Origin
 import app.murmur.playback.SpeakRequest
 import app.murmur.ui.screens.LibraryScreen
 import app.murmur.ui.theme.MurmurTheme
@@ -247,7 +248,7 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra(EXTRA_ROUTE)?.takeIf { KNOWN_ROUTE.matches(it) }?.let { pendingRoute.value = it }
         if (intent.getBooleanExtra(EXTRA_SHOW_PLAYER, false)) container.playerExpandRequest.value = true
         if (intent.action == Intent.ACTION_VIEW) {
-            intent.data?.takeIf { SpeakRequest.isSharedContent(this, it) }?.let { importAndPlay(it, intent.type) }
+            intent.data?.takeIf { SpeakRequest.isSharedContent(this, it) }?.let { importAndPlay(it, intent.type, Origin.senderName(this)) }
         }
         if (intent.action == ACTION_READ_CLIPBOARD && PlaybackService.hasValidToken(this, intent)) readClipboardOnFocus = true
     }
@@ -273,16 +274,17 @@ class MainActivity : ComponentActivity() {
             Intent(this, ShareToSpeakActivity::class.java)
                 .setAction(Intent.ACTION_SEND)
                 .setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT, text),
+                .putExtra(Intent.EXTRA_TEXT, text)
+                .putExtra(ShareToSpeakActivity.EXTRA_FROM_CLIPBOARD, true),
         )
     }
 
     /** "Open with Murmur" for PDF/EPUB files: import, show the reader and start reading. */
-    fun importAndPlay(uri: Uri, mime: String?) {
+    fun importAndPlay(uri: Uri, mime: String?, sender: String? = null) {
         val c = container
         lifecycleScope.launch {
             try {
-                val outcome = c.imports.save(c.importer.fromUri(uri, mime))
+                val outcome = c.imports.withOrigin(Origin.OPENED, sender) { c.imports.save(c.importer.fromUri(uri, mime)) }
                 c.reader.open(outcome.meta.id, outcome.document, startIndex = 0, autoplay = c.voices.hasAnyInstalled())
                 pendingRoute.value = ROUTE_NOW_PLAYING
             } catch (e: Exception) {

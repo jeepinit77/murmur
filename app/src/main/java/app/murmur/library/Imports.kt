@@ -94,6 +94,22 @@ class Imports(
         return save(result.imported, result.urlKeys)
     }
 
+    /**
+     * Runs [import] and records how the item was added ([Origin]) and which app sent it, for a new
+     * item or a link saved to retry later. Items already in the library keep what they had.
+     */
+    suspend fun withOrigin(via: String, sharedFrom: String? = null, import: suspend () -> Outcome): Outcome {
+        val outcome = try {
+            import()
+        } catch (e: PendingImportException) {
+            library.setOrigin(e.meta.id, via, sharedFrom)
+            throw e
+        }
+        if (outcome.existing) return outcome
+        val meta = library.setOrigin(outcome.meta.id, via, sharedFrom) ?: outcome.meta
+        return Outcome(meta, outcome.document, existing = false)
+    }
+
     suspend fun save(imported: Imported, urlKeys: List<String> = emptyList()): Outcome {
         val count = withContext(Dispatchers.Default) { SentenceSegmenter().segment(imported.document).size }
         val added = library.add(imported.document, imported.source, imported.kind, count, urlKeys)
