@@ -1,5 +1,6 @@
 package app.murmur.text
 
+import app.murmur.web.ExtractOptions
 import app.murmur.web.TableMode
 import app.murmur.web.TableReader
 import app.murmur.web.TableSummarizer
@@ -30,22 +31,28 @@ object OcrLayout {
 
     /**
      * The text in reading order, blocks separated by a blank line, with each table replaced by
-     * the paragraphs [mode] and [summarizer] give it. A table isn't skipped when it holds most of
-     * the text, as in a screenshot of a table, since nothing else would be left to read.
+     * the paragraphs [mode] and [summarizer] give it. A table that holds most of the text, as in a
+     * screenshot of a table, is read even when tables are skipped or only announced, since
+     * nothing else would be left to read.
      */
     fun text(lines: List<OcrLine>, mode: TableMode = TableMode.READ, summarizer: TableSummarizer = TableReader): String {
         val tables = tables(rows(lines.filter { it.text.isNotBlank() }))
         val tableChars = tables.sumOf { t -> t.lines.sumOf { it.text.length } }
-        val skip = mode == TableMode.SKIP && tableChars * 2 < lines.sumOf { it.text.length }
+        val minor = tableChars * 2 < lines.sumOf { it.text.length }
         val tableOf = IdentityHashMap<OcrLine, Table>()
         tables.forEach { t -> t.lines.forEach { tableOf[it] = t } }
 
         val parts = ArrayList<String>()
         val done = HashSet<Table>()
         fun addTable(t: Table) {
-            if (!done.add(t) || skip) return
+            if (!done.add(t)) return
             val table = html(t.rows)
-            val paragraphs = if (mode == TableMode.SUMMARIZE) summarizer.describe(table) else TableReader.describe(table)
+            val paragraphs = when {
+                mode == TableMode.SKIP && minor -> return
+                mode == TableMode.NOTICE && minor -> listOf(ExtractOptions.TABLE_NOTICE)
+                mode == TableMode.SUMMARIZE -> summarizer.describe(table)
+                else -> TableReader.describe(table)
+            }
             if (paragraphs.isEmpty()) return
             // The text before a table, often its heading, ends so it isn't read into the table.
             parts.lastOrNull()?.let { last ->

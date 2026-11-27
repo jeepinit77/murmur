@@ -135,5 +135,6 @@ class MarkdownTextTest {
         }
         assertEquals(listOf("One", "Text.", "Table.", "A: 1. B: 2.", "End of table."), EpubParser.parse(file, TableMode.READ).chapters.single().paragraphs)
         assertEquals(listOf("One", "Text."), EpubParser.parse(file, TableMode.SKIP).chapters.single().paragraphs)
+        assertEquals(listOf("One", "Text.", "A table appears here."), EpubParser.parse(file, TableMode.NOTICE).chapters.single().paragraphs)
     }
 }

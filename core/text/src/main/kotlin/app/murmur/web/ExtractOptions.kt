@@ -3,10 +3,11 @@ package app.murmur.web
 import app.murmur.text.Document
 
 /**
- * [READ] reads small tables row by row and describes large ones. [SUMMARIZE] uses the
- * [TableSummarizer] passed to the extractor (an on-device model in the play build), falling back to [READ].
+ * [NOTICE] says [ExtractOptions.TABLE_NOTICE] in place of each table. [READ] reads small tables row
+ * by row and describes large ones. [SUMMARIZE] uses the [TableSummarizer] passed to the extractor
+ * (an on-device model in the play build), falling back to [READ].
  */
-enum class TableMode { SKIP, READ, SUMMARIZE }
+enum class TableMode { SKIP, NOTICE, READ, SUMMARIZE }
 
 enum class CodeMode { SKIP, NOTICE, READ }
 
@@ -26,6 +27,8 @@ data class ExtractOptions(
     companion object {
         /** What is spoken in place of a code block in [CodeMode.NOTICE]. */
         const val CODE_NOTICE = "A code block appears here."
+        /** What is spoken in place of a table in [TableMode.NOTICE]. */
+        const val TABLE_NOTICE = "A table appears here."
     }
 }
 

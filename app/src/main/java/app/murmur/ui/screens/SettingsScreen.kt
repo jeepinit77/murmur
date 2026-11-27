@@ -386,6 +386,7 @@ internal fun TablesSetting() {
             title = "Tables",
             choices = listOfNotNull(
                 Choice(TableMode.SKIP, "Skip", description = "Left out. Nothing is read in its place."),
+                Choice(TableMode.NOTICE, "Say “${ExtractOptions.TABLE_NOTICE}”"),
                 Choice(TableMode.READ, "Read row by row"),
                 // Left out on phones that can't run Gemini Nano, rather than shown as unavailable.
                 tableAi?.takeIf { aiStatus != TableAiStatus.UNSUPPORTED && aiStatus != TableAiStatus.ERROR }?.let {

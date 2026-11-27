@@ -152,6 +152,7 @@ object TableShaping {
             if (table.parents().any { it.normalName() == "table" && !TableReader.isLayout(it) }) return@forEach
             when (mode) {
                 TableMode.SKIP -> table.remove()
+                TableMode.NOTICE -> ArticleShaper.replaceWithParagraphs(table, listOf(ExtractOptions.TABLE_NOTICE))
                 TableMode.READ -> ArticleShaper.replaceWithParagraphs(table, TableReader.describe(table))
                 TableMode.SUMMARIZE -> ArticleShaper.replaceWithParagraphs(table, summarizer.describe(table))
             }
