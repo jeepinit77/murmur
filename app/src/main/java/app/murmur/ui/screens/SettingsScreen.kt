@@ -335,7 +335,7 @@ internal fun ImageCaptionsSetting() {
     val captions by c.settings.readCaptions.collectAsStateWithLifecycle()
     SwitchRow(
         title = "Read image captions",
-        description = "Read photo captions, starting with “Image:”. Includes alt text.",
+        description = "Includes alt text.",
         checked = captions,
         onChange = c.settings::setReadCaptions,
     )
