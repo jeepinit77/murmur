@@ -111,7 +111,6 @@ class Reader(
     private var playJob: Job? = null
     private var sleepJob: Job? = null
     @Volatile private var track: AudioTrack? = null
-    @Volatile private var trackRate = 0
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private var focusRequest: AudioFocusRequest? = null
     /** The article to resume when another app gives audio focus back, and when it was paused. */
@@ -160,8 +159,17 @@ class Reader(
             resumeAfter = null
             interjections.clear()
         }
-        if (_content.value?.docId == docId) {
-            if (autoplay) play()
+        val loaded = _content.value
+        if (loaded?.docId == docId && loaded.document == document) {
+            // Already open: a given start (Listen from here) still moves there.
+            if (startIndex != null && startIndex != _state.value.currentIndex) {
+                if (autoplay && !_state.value.playWhenReady) {
+                    _state.update { it.copy(currentIndex = startIndex.coerceIn(0, (loaded.segments.size - 1).coerceAtLeast(0)), ended = false) }
+                } else {
+                    seekTo(startIndex)
+                }
+            }
+            if (autoplay && !_state.value.playWhenReady) play()
             return
         }
         stopAudio()
@@ -222,13 +230,13 @@ class Reader(
      * playing again only if it was playing. Notifications arriving meanwhile are read in turn.
      * [docId] must start with [EPHEMERAL_PREFIX]; nothing about it is saved to the library.
      */
-    suspend fun interject(docId: String, document: Document) {
+    suspend fun interject(docId: String, document: Document): Boolean {
         require(isEphemeral(docId))
         val cur = _content.value
         val s = _state.value
         if (cur != null && isEphemeral(cur.docId) && s.playWhenReady && !s.ended) {
             interjections.addLast(docId to document)
-            return
+            return true
         }
         if (cur != null && !isEphemeral(cur.docId) && s.docId == cur.docId) {
             // The app that posted the notification often plays its own sound first, which pauses
@@ -242,6 +250,11 @@ class Reader(
             resumeOnFocusGain = null
         }
         open(docId, document, startIndex = 0, autoplay = true)
+        if (_state.value.playWhenReady) return true
+        // Refused audio focus (during a call, for example): go back to what was open, as it was.
+        PlaybackLog.w(TAG, "Couldn't read the notification now: no audio focus")
+        onNotificationEnded()
+        return false
     }
 
     /** The "Preparing" placeholder is showing and hasn't been paused. */
@@ -270,6 +283,13 @@ class Reader(
 
     fun play() {
         val content = _content.value ?: return
+        // Ended, with something added to Up next since: go on to it instead of starting over.
+        if (_state.value.ended && !isEphemeral(content.docId) && queue.isNotEmpty()) {
+            val nextId = queue.removeFirst()
+            _state.update { it.copy(queueSize = queue.size, queuedIds = queue.toList()) }
+            scope.launch { if (!openFromLibrary(nextId, autoplay = true)) play() }
+            return
+        }
         PlaybackLog.i(TAG, "Play ${content.docId} at sentence ${_state.value.currentIndex}")
         // A notification read while nothing of Murmur's was playing borrows the audio only briefly,
         // so music or a podcast in another app pauses and then resumes by itself.
@@ -284,9 +304,16 @@ class Reader(
     }
 
     fun pause() {
+        val brief = _content.value?.let { isEphemeral(it.docId) } == true && resumeAfter?.play != true
+        pauseKeepingFocus()
+        // A notification read took the audio only briefly; give it back so other apps' music resumes.
+        if (brief) abandonFocus()
+    }
+
+    private fun pauseKeepingFocus() {
         // Where it was called from says why (focus loss, headphones unplugged, controls, sleep timer).
         if (_state.value.playWhenReady) {
-            val caller = Throwable().stackTrace.getOrNull(1)
+            val caller = Throwable().stackTrace.getOrNull(2)
             PlaybackLog.i(TAG, "Pause from ${caller?.fileName}:${caller?.lineNumber}")
         }
         if (_state.value.playWhenReady) stoppedAt = SystemClock.elapsedRealtime()
@@ -322,7 +349,9 @@ class Reader(
         val content = _content.value ?: return
         val here = content.charOffsets[_state.value.currentIndex]
         val target = (here + seconds * CHARS_PER_SECOND * _state.value.speed).toInt()
-        seekTo(content.indexForChar(target.coerceAtLeast(0)))
+        val index = content.indexForChar(target.coerceAtLeast(0))
+        // A sentence longer than the skip would otherwise just start again: move past it.
+        seekTo(if (seconds > 0) maxOf(index, _state.value.currentIndex + 1) else index)
     }
 
     fun nextChapter() {
@@ -342,7 +371,9 @@ class Reader(
         val cur = content.segments.getOrNull(_state.value.currentIndex) ?: return
         val chapterStart = content.segments.first { it.chapter == cur.chapter }.index
         val target = if (cur.index - chapterStart > 3 || cur.chapter == 0) chapterStart
-        else content.segments.first { it.chapter == cur.chapter - 1 }.index
+        else content.segments.lastOrNull { it.chapter < cur.chapter }?.let { prev ->
+            content.segments.first { it.chapter == prev.chapter }.index
+        } ?: chapterStart
         seekTo(target)
     }
 
@@ -376,6 +407,7 @@ class Reader(
 
     fun close() {
         pause()
+        abandonFocus()
         _content.value = null
         _state.update { ReaderState(speed = it.speed) }
     }
@@ -454,13 +486,16 @@ class Reader(
         withContext(Dispatchers.IO) {
             var written = 0L
             var t: AudioTrack? = null
+            // The rate of this loop's own track: the shared one may belong to a newer loop.
+            var rate = 0
             // Every track made here is released here: when the article ends, and when playback is
             // cancelled (pause, seek, speed change) even if a newer track replaced it meanwhile.
             try {
             for (chunk in chunks) {
-                if (t == null || trackRate != chunk.sampleRate) {
+                if (t == null || rate != chunk.sampleRate) {
                     t?.let { releaseTrack(it) }
                     t = newTrack(chunk.sampleRate, trackSpeed)
+                    rate = chunk.sampleRate
                     written = 0L
                 }
                 if (chunk.index != _state.value.currentIndex || _state.value.buffering) {
@@ -469,7 +504,7 @@ class Reader(
                         saveProgress(content.docId, chunk.index)
                     }
                 }
-                written += writeBlocking(t, chunk.samples)
+                written += writeBlocking(t, chunk.samples, rate)
             }
             // Let the tail of the last sentence play out.
             if (t != null) {
@@ -582,9 +617,9 @@ class Reader(
         }
     }
 
-    private suspend fun writeBlocking(t: AudioTrack, samples: FloatArray): Long {
+    private suspend fun writeBlocking(t: AudioTrack, samples: FloatArray, rate: Int): Long {
         var offset = 0
-        val step = (trackRate / 10).coerceAtLeast(256) // ~100 ms slices keep pause/seek responsive
+        val step = (rate / 10).coerceAtLeast(256) // ~100 ms slices keep pause/seek responsive
         while (offset < samples.size) {
             coroutineContext.ensureActive()
             val n = t.write(samples, offset, min(step, samples.size - offset), AudioTrack.WRITE_BLOCKING)
@@ -620,7 +655,6 @@ class Reader(
         if (speed != 1f) t.playbackParams = PlaybackParams().setSpeed(speed).setPitch(1f)
         t.play()
         track = t
-        trackRate = rate
         return t
     }
 
@@ -630,10 +664,7 @@ class Reader(
             t.flush()
             t.release()
         }
-        if (track === t) {
-            track = null
-            trackRate = 0
-        }
+        if (track === t) track = null
     }
 
     private fun stopAudio() {
@@ -662,7 +693,7 @@ class Reader(
                     // Speech is hard to follow when ducked, so pause briefly instead.
                     val wasPlaying = _state.value.playWhenReady
                     val back = resumeAfter
-                    pause()
+                    pauseKeepingFocus()
                     // Not a pause by the listener, so notification reading still goes back afterward.
                     resumeAfter = back
                     val docId = _state.value.docId

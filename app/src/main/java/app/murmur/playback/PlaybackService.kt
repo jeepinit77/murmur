@@ -130,14 +130,20 @@ class PlaybackService : MediaSessionService() {
                 )
                 val c = container
                 // Checked before taking the message, so without a voice it stays to be played later.
-                val item = if (c.voices.hasAnyInstalled()) c.notificationInbox.take(intent.getIntExtra(EXTRA_BATCH, -1)) else null
+                val batchId = intent.getIntExtra(EXTRA_BATCH, -1)
+                val item = if (c.voices.hasAnyInstalled()) c.notificationInbox.peek(batchId) else null
                 when {
                     !c.voices.hasAnyInstalled() -> {
                         toast(getString(R.string.need_voice))
                         stopIfIdle()
                     }
                     item == null -> stopIfIdle()
-                    else -> scope.launch { c.reader.interject(item.first, item.second) }
+                    else -> scope.launch {
+                        // Taken from the inbox only once reading starts, so a message that can't be
+                        // read now (during a call, for example) keeps its notification.
+                        if (c.reader.interject(item.first, item.second)) c.notificationInbox.dismiss(batchId)
+                        else stopIfIdle()
+                    }
                 }
             }
             ACTION_CANCEL_IMPORT -> {

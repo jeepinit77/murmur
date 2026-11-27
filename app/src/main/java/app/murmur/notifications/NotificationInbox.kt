@@ -56,10 +56,12 @@ class NotificationInbox(
         batcher.removeSource(sourceKey)?.let { forget(it.id) }
     }
 
-    /** Removes a batch and returns what to read, with a document id the library never stores. */
-    fun take(id: Int): Pair<String, Document>? {
-        val batch = batcher.remove(id) ?: return null
-        forget(id)
+    /**
+     * What to read for a batch, with a document id the library never stores. The batch stays in
+     * the inbox until [dismiss], once reading has started.
+     */
+    fun peek(id: Int): Pair<String, Document>? {
+        val batch = batcher.get(id) ?: return null
         return "${Reader.EPHEMERAL_PREFIX}${batch.id}:${System.nanoTime()}" to batch.toDocument(settings.readingRule(batch.packageName).parts)
     }
 
@@ -90,8 +92,8 @@ class NotificationInbox(
             // Android may not allow starting a foreground service from the background. The process
             // is already running for the notification listener, so read it here instead.
             Log.w(TAG, "Couldn't start the playback service; reading in place", e)
-            val (docId, doc) = take(id) ?: return
-            scope.launch { reader.interject(docId, doc) }
+            val (docId, doc) = peek(id) ?: return
+            scope.launch { if (reader.interject(docId, doc)) dismiss(id) }
         }
     }
 
