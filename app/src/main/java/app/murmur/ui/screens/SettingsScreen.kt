@@ -219,14 +219,7 @@ private fun SharingSettings() {
     val keepPlaying by c.settings.keepPlayingWhileLoading.collectAsStateWithLifecycle()
 
     SettingsGroup {
-        ChoiceRow(
-            title = "When sharing while something is playing",
-            choices = ShareMode.entries.map {
-                Choice(it, if (it == ShareMode.REPLACE) "Start reading the new item" else "Add it to the queue")
-            },
-            selected = shareMode,
-            onSelect = c.settings::setShareMode,
-        )
+        ShareWhilePlayingSetting()
         if (shareMode == ShareMode.REPLACE) {
             SectionDivider(start = 14.dp)
             SwitchRow(
@@ -260,21 +253,6 @@ private fun ReadingSettings() {
     val headings by c.settings.headingsAsChapters.collectAsStateWithLifecycle()
     val intro by c.settings.spokenIntro.collectAsStateWithLifecycle()
     val captions by c.settings.readCaptions.collectAsStateWithLifecycle()
-    val tables by c.settings.tableMode.collectAsStateWithLifecycle()
-    val code by c.settings.codeMode.collectAsStateWithLifecycle()
-    val labelAi by c.settings.labelAiSummaries.collectAsStateWithLifecycle()
-    // Table summaries need an on-device model: null in the foss build. Rechecked while it downloads.
-    val tableAi = c.tableAi
-    val aiStatus by produceState<TableAiStatus?>(null, tableAi) {
-        if (tableAi == null) return@produceState
-        while (true) {
-            value = tableAi.status()
-            if (value != TableAiStatus.DOWNLOADING && value != TableAiStatus.NEEDS_DOWNLOAD) break
-            delay(5_000)
-        }
-    }
-    // Until the first check finishes, trust a saved "Summarize" choice so the selection doesn't jump.
-    val canSummarize = tableAi != null && (aiStatus?.usable ?: (tables == TableMode.SUMMARIZE))
     var confirmClear by remember { mutableStateOf(false) }
 
     if (confirmClear) {
@@ -321,20 +299,73 @@ private fun ReadingSettings() {
             onChange = c.settings::setReadCaptions,
         )
         SectionDivider(start = 14.dp)
-        ChoiceRow(
-            title = "Code blocks",
-            choices = listOf(
-                Choice(CodeMode.SKIP, "Skip"),
-                Choice(CodeMode.NOTICE, "Say “${ExtractOptions.CODE_NOTICE}”"),
-                Choice(CodeMode.READ, "Read line by line"),
-            ),
-            selected = code,
-            onSelect = c.settings::setCodeMode,
-        )
+        CodeBlocksSetting()
     }
 
-    // Applies to every source that keeps tables: web pages, pasted text, HTML and text files, EPUBs.
-    SettingsGroup {
+    SettingsGroup { TablesSetting() }
+
+    SettingsGroup(
+        "Website sign-ins",
+        note = "Sites you sign in to from an article's menu stay signed in, so articles from your subscriptions import in full.",
+    ) {
+        ActionRow("Clear website sign-ins", destructive = true) { confirmClear = true }
+    }
+}
+
+/** What sharing does while something plays, in Settings › Sharing and on the welcome tour's defaults page. */
+@Composable
+internal fun ShareWhilePlayingSetting() {
+    val c = LocalContext.current.container
+    val shareMode by c.settings.shareMode.collectAsStateWithLifecycle()
+    ChoiceRow(
+        title = "When sharing while something is playing",
+        choices = ShareMode.entries.map {
+            Choice(it, if (it == ShareMode.REPLACE) "Start reading the new item" else "Add it to the queue")
+        },
+        selected = shareMode,
+        onSelect = c.settings::setShareMode,
+    )
+}
+
+/** The Code blocks setting, in Settings › Reading and on the welcome tour's defaults page. */
+@Composable
+internal fun CodeBlocksSetting() {
+    val c = LocalContext.current.container
+    val code by c.settings.codeMode.collectAsStateWithLifecycle()
+    ChoiceRow(
+        title = "Code blocks",
+        choices = listOf(
+            Choice(CodeMode.SKIP, "Skip"),
+            Choice(CodeMode.NOTICE, "Say “${ExtractOptions.CODE_NOTICE}”"),
+            Choice(CodeMode.READ, "Read line by line"),
+        ),
+        selected = code,
+        onSelect = c.settings::setCodeMode,
+    )
+}
+
+/**
+ * The Tables setting and, when summarizing, its AI label switch. Applies to every source that keeps
+ * tables: web pages, pasted text, HTML and text files, EPUBs, images and scanned PDFs.
+ */
+@Composable
+internal fun TablesSetting() {
+    val c = LocalContext.current.container
+    val tables by c.settings.tableMode.collectAsStateWithLifecycle()
+    val labelAi by c.settings.labelAiSummaries.collectAsStateWithLifecycle()
+    // Table summaries need an on-device model: null in the foss build. Rechecked while it downloads.
+    val tableAi = c.tableAi
+    val aiStatus by produceState<TableAiStatus?>(null, tableAi) {
+        if (tableAi == null) return@produceState
+        while (true) {
+            value = tableAi.status()
+            if (value != TableAiStatus.DOWNLOADING && value != TableAiStatus.NEEDS_DOWNLOAD) break
+            delay(5_000)
+        }
+    }
+    // Until the first check finishes, trust a saved "Summarize" choice so the selection doesn't jump.
+    val canSummarize = tableAi != null && (aiStatus?.usable ?: (tables == TableMode.SUMMARIZE))
+    run {
         // Without a model, a saved "Summarize" choice reads row by row.
         val shownTables = if (tables == TableMode.SUMMARIZE && !canSummarize) TableMode.READ else tables
         ChoiceRow(
@@ -374,13 +405,6 @@ private fun ReadingSettings() {
                 )
             }
         }
-    }
-
-    SettingsGroup(
-        "Website sign-ins",
-        note = "Sites you sign in to from an article's menu stay signed in, so articles from your subscriptions import in full.",
-    ) {
-        ActionRow("Clear website sign-ins", destructive = true) { confirmClear = true }
     }
 }
 

@@ -10,7 +10,7 @@ A free, open-source read-aloud app for Pixel (and other Android 10+) phones, usi
   - **Kokoro**: the most natural-sounding option, with 11 English speakers (v0.19) or 53 multilingual speakers (v1.0).
   - **Piper**: small, fast voices in many languages.
 - **Google voices** (play build only): 8 voices in 21 languages from the ML Kit GenAI Text-to-Speech API, on phones that support it (Pixel 8 and later, recent Galaxy flagships). They also run on the phone, but Google's Speech Recognition & Synthesis app downloads and plays them.
-- **Imports**: pasted text, web links (article extraction with Mozilla Readability), PDF (header, footer and hyphenation cleanup), EPUB (spine order, chapters) and plain or HTML files.
+- **Imports**: pasted text, web links (article extraction with Mozilla Readability), PDF (header, footer and hyphenation cleanup), EPUB (spine order, chapters), plain or HTML files, and in the Google Play build, scanned PDFs and photos or screenshots (on-device text recognition, with tables read row by row).
 - **Reader**: highlights the sentence being read and follows along. Tap any sentence to jump there. Includes chapter and sentence skip, 0.5–3× speed (pitch preserved), a sleep timer, a queue, and progress saved per document.
 - **Background playback** through a Media3 `MediaSessionService`, with lock-screen, Bluetooth and Android Auto controls, audio-focus handling, and a pause when headphones are unplugged.
 

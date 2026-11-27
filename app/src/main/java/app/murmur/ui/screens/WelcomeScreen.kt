@@ -32,7 +32,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ShortText
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Bedtime
@@ -67,6 +66,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Tune
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,11 +97,11 @@ import java.util.Locale
 
 /*
  * The welcome flow shown on first launch (and from Settings > About): a few swipeable pages that
- * get a voice downloading, show the ways to add something to read, offer notification reading,
- * and list what else Murmur does. Every page can be skipped.
+ * get a voice downloading, show the ways to add something to read and the main reading defaults,
+ * offer notification reading, and list what else Murmur does. Every page can be skipped.
  */
 
-private enum class WelcomePage { WELCOME, VOICE, ADD, NOTIFICATIONS, MORE }
+private enum class WelcomePage { WELCOME, VOICE, ADD, DEFAULTS, NOTIFICATIONS, MORE }
 
 @Composable
 fun WelcomeScreen(onDone: () -> Unit) {
@@ -148,6 +153,8 @@ fun WelcomeScreen(onDone: () -> Unit) {
     }
 
     val scheme = MaterialTheme.colorScheme
+    // Not inside a Surface, so text without a color of its own would be black, even in the dark theme.
+    CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
     Box(
         Modifier
             .fillMaxSize()
@@ -173,6 +180,7 @@ fun WelcomeScreen(onDone: () -> Unit) {
                     WelcomePage.WELCOME -> WelcomeIntro()
                     WelcomePage.VOICE -> VoicePage(chosenPackage) { chosenPackage = it }
                     WelcomePage.ADD -> AddPage()
+                    WelcomePage.DEFAULTS -> DefaultsPage()
                     WelcomePage.NOTIFICATIONS -> NotificationsPage(notificationsAllowed, ::askForNotifications)
                     WelcomePage.MORE -> MorePage(chosenPackage)
                 }
@@ -202,6 +210,7 @@ fun WelcomeScreen(onDone: () -> Unit) {
                 }
             }
         }
+    }
     }
 }
 
@@ -272,6 +281,7 @@ private fun GlassCard(modifier: Modifier = Modifier, content: @Composable Column
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
     ) { Column(Modifier.padding(vertical = 8.dp), content = content) }
 }
@@ -374,6 +384,7 @@ private fun VoicePage(chosen: String?, onChoose: (String) -> Unit) {
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
                 border = BorderStroke(
                     if (selected) 2.dp else 1.dp,
                     if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
@@ -439,17 +450,52 @@ private fun DownloadProgress(state: DownloadState) {
     }
 }
 
+/*
+ * Lists every way in and every format Murmur reads. Review it whenever a format or a way to add
+ * something changes (see CLAUDE.md).
+ */
 @Composable
 private fun AddPage() {
+    val images = LocalContext.current.container.importer.readsImages
     PageColumn {
         IconBadge(Icons.Outlined.AutoStories)
-        PageTitle("Add something to read", "Murmur reads web pages, PDFs, EPUBs and text. Here's how to get them in.")
+        PageTitle(
+            "Add something to read",
+            if (images) {
+                "Murmur reads web pages, PDFs (including scans), EPUB books, text and HTML files, and the text in photos and screenshots."
+            } else {
+                "Murmur reads web pages, PDFs, EPUB books, and text and HTML files."
+            },
+        )
         GlassCard {
-            FeatureRow(Icons.Outlined.Share, "Share from any app", "Tap Share and choose Read aloud to start right away, or Murmur for more options.")
+            FeatureRow(Icons.Outlined.Share, "Share from any app", "Choose Read aloud now to start listening, or Murmur for more options.")
             FeatureRow(Icons.Outlined.TouchApp, "Select text", "Choose Read aloud with Murmur in the menu that appears.")
+            FeatureRow(Icons.Outlined.FileOpen, "Open with Murmur", "Open a web link, PDF or EPUB with Murmur from another app.")
             FeatureRow(Icons.Outlined.ContentPaste, "Copy a link", "Open Murmur and it offers to add the link you copied.")
-            FeatureRow(Icons.AutoMirrored.Filled.ShortText, "Use the Add button", "Paste text, enter a web page link, or open a PDF, EPUB or text file.")
+            FeatureRow(Icons.Outlined.Add, "Add button", "Paste text, enter a link, or choose a file.")
         }
+    }
+}
+
+/** The defaults that most change what's read, each with its current value; tapping one changes it. */
+@Composable
+private fun DefaultsPage() {
+    val c = LocalContext.current.container
+    val captions by c.settings.readCaptions.collectAsStateWithLifecycle()
+    val intro by c.settings.spokenIntro.collectAsStateWithLifecycle()
+    PageColumn {
+        IconBadge(Icons.Outlined.Tune)
+        PageTitle("Reading defaults", "Tap a setting to change it. You can also find these later in Settings.")
+        GlassCard {
+            TablesSetting()
+            SectionDivider(start = 14.dp)
+            CodeBlocksSetting()
+            SectionDivider(start = 14.dp)
+            SwitchRow("Read image captions", null, captions, c.settings::setReadCaptions)
+            SectionDivider(start = 14.dp)
+            SwitchRow("Read title and author first", null, intro, c.settings::setSpokenIntro)
+        }
+        GlassCard { ShareWhilePlayingSetting() }
     }
 }
 
@@ -483,6 +529,11 @@ private fun NotificationsPage(granted: Boolean, onAskPermission: () -> Unit) {
                 }
             }
         }
+        var hasAccess by remember { mutableStateOf(NotificationReaderService.hasAccess(context)) }
+        LifecycleResumeEffect(Unit) {
+            hasAccess = NotificationReaderService.hasAccess(context)
+            onPauseOrDispose {}
+        }
         GlassCard {
             Row(
                 Modifier
@@ -490,6 +541,7 @@ private fun NotificationsPage(granted: Boolean, onAskPermission: () -> Unit) {
                     .toggleable(reading, role = Role.Switch) { on ->
                         c.settings.setNotificationReading(on)
                         NotificationReaderService.applySetting(context, on)
+                        if (on && !hasAccess) openAccessSettings(context)
                     }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -501,13 +553,33 @@ private fun NotificationsPage(granted: Boolean, onAskPermission: () -> Unit) {
                 Column(Modifier.padding(start = 14.dp, end = 8.dp).weight(1f)) {
                     Text("Read notifications aloud", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Hear messages from the apps you choose, automatically or with a tap. " +
-                            "You'll choose the apps in Settings › Read Notifications.",
+                        "Murmur reads new notifications from the apps you choose, right away or when you tap Play. " +
+                            "Notification text isn't saved.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Switch(checked = reading, onCheckedChange = null)
+            }
+            if (reading) {
+                Column(Modifier.padding(start = 66.dp, end = 16.dp, bottom = 8.dp)) {
+                    if (hasAccess) {
+                        Text(
+                            "Next, choose the apps in Settings › Read Notifications. Apps are listed there after they send a notification.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(
+                            "Murmur needs notification access.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        FilledTonalButton(onClick = { openAccessSettings(context) }, modifier = Modifier.padding(top = 4.dp)) {
+                            Text("Allow notification access")
+                        }
+                    }
+                }
             }
         }
     }

@@ -550,7 +550,7 @@ private fun loadApps(context: Context, packages: Set<String>): List<AppEntry> {
     }
 }
 
-private fun openAccessSettings(context: Context) {
+internal fun openAccessSettings(context: Context) {
     val component = NotificationReaderService.component(context).flattenToString()
     val detail = if (Build.VERSION.SDK_INT >= 30) {
         Intent(SystemSettings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
