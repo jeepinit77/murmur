@@ -318,7 +318,7 @@ internal fun ShareWhilePlayingSetting() {
     val c = LocalContext.current.container
     val shareMode by c.settings.shareMode.collectAsStateWithLifecycle()
     ChoiceRow(
-        title = "When sharing while something is playing",
+        title = "When sharing while something is already playing",
         choices = ShareMode.entries.map {
             Choice(it, if (it == ShareMode.REPLACE) "Start reading the new item" else "Add it to the queue")
         },
