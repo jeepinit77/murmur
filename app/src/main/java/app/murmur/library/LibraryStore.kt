@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -308,35 +309,41 @@ class LibraryStore(context: Context, private val scope: CoroutineScope) {
                 writeIndex(list)
                 _docs.value = list
                 progressPrefs.edit { remove(id) }
-                _progress.value = _progress.value - id
+                _progress.update { it - id }
                 finishedPrefs.edit { remove(id) }
                 listenedPrefs.edit { remove(id) }
-                _lastListened.value = _lastListened.value - id
-                _finished.value = _finished.value - id
+                _lastListened.update { it - id }
+                _finished.update { it - id }
             }
         }
     }
 
     fun progressOf(id: String): Int = _progress.value[id] ?: progressPrefs.getInt(id, 0)
 
-    fun setProgress(id: String, segmentIndex: Int) {
-        _progress.value = _progress.value + (id to segmentIndex)
+    fun setProgress(id: String, segmentIndex: Int, listened: Boolean = true) {
+        _progress.update { it + (id to segmentIndex) }
         progressPrefs.edit { putInt(id, segmentIndex) }
-        val now = System.currentTimeMillis()
-        _lastListened.value = _lastListened.value + (id to now)
-        listenedPrefs.edit { putLong(id, now) }
-        // Listening to a finished item again moves it back to Reading.
-        if (segmentIndex > 0 && id in _finished.value) setFinished(id, false)
+        if (listened) {
+            val now = System.currentTimeMillis()
+            _lastListened.update { it + (id to now) }
+            listenedPrefs.edit { putLong(id, now) }
+        }
+        // Listening to a finished item again moves it back to Reading, keeping the new place.
+        if (segmentIndex > 0 && id in _finished.value) markFinished(id, false)
     }
 
     /** Marks an item as done or not, starting it from the beginning next time either way. */
     fun setFinished(id: String, done: Boolean) {
-        _finished.value = if (done) _finished.value + id else _finished.value - id
-        finishedPrefs.edit { if (done) putBoolean(id, true) else remove(id) }
+        markFinished(id, done)
         if (_progress.value[id] != 0) {
-            _progress.value = _progress.value + (id to 0)
+            _progress.update { it + (id to 0) }
             progressPrefs.edit { putInt(id, 0) }
         }
+    }
+
+    private fun markFinished(id: String, done: Boolean) {
+        _finished.update { if (done) it + id else it - id }
+        finishedPrefs.edit { if (done) putBoolean(id, true) else remove(id) }
     }
 
     /**
@@ -410,11 +417,9 @@ class LibraryStore(context: Context, private val scope: CoroutineScope) {
             new
         }
         for (meta in added) {
-            progress[meta.id]?.let { setProgress(meta.id, it) }
-            if (meta.id in finished) {
-                _finished.value = _finished.value + meta.id
-                finishedPrefs.edit { putBoolean(meta.id, true) }
-            }
+            // Restored progress isn't listening now, so it doesn't change the Last listened order.
+            progress[meta.id]?.let { setProgress(meta.id, it, listened = false) }
+            if (meta.id in finished) markFinished(meta.id, true)
         }
         added.size
     }

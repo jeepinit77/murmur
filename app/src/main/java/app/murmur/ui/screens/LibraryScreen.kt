@@ -479,10 +479,13 @@ fun LibraryScreen(
                         onDismiss = { filterPanel = false },
                     )
                 }
-                val shown = sort.apply(
-                    docs.filter { it.id !in pendingDeletes && typeFilter.matches(it) && filter.matches(it, progress[it.id] ?: 0, it.id in finished) },
-                    progress, finished, lastListened,
-                )
+                // Remembered so the player's state changes (every sentence) don't re-sort the library.
+                val shown = remember(docs, pendingDeletes, typeFilter, filter, sort, progress, finished, lastListened) {
+                    sort.apply(
+                        docs.filter { it.id !in pendingDeletes && typeFilter.matches(it) && filter.matches(it, progress[it.id] ?: 0, it.id in finished) },
+                        progress, finished, lastListened,
+                    )
+                }
                 if (shown.isEmpty()) {
                     Text(
                         filter.emptyText, style = MaterialTheme.typography.bodyLarge,
