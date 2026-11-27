@@ -8,6 +8,24 @@ Status: **Done** (on a branch, not released), **In progress**, **Planned**, **Id
 
 Gaps found in a review of the app (November 2026). The first group is needed for any public release; the rest should be in the first version.
 
+### Third review (November 27, 2026)
+A pass over web import, the text pipeline and file formats, and playback, library, sharing and notification reading. Confirmed bugs were fixed in five commits; improvements found along the way are listed in their own sections below (Reading, Importing, Playback, Smart web import).
+
+**Fixed in this review**
+- Library: listening again to a Done item keeps its place (it went back to the start); scrolling to the end in reader mode marks it Done; library import doesn't change the Last listened order.
+- Playback: Forward on a long sentence moves ahead instead of restarting it; pausing a notification read lets other apps' music resume; a notification that can't be read (during a call) keeps its notification; Listen from here and Import again on the open item work; Play after the end goes on to Up next.
+- Sharing: shared files are copied off the main thread; Save for later keeps long HTML (it was cut to 4,000 characters); each kind of notification has its own ids (import progress replaced the Preparing notification); Save for later's Cancel cancels the save; only content:// files are imported; Read clipboard and screen routes can't be triggered by other apps; a repeated "OK" in a chat is read after the chat was opened.
+- Text: short PDFs keep their first and last lines; page numbers only removed at page edges; links at the end of a sentence keep the full stop; "C#", "5 * 3" and "__init__" keep their symbols; "etc.", "U.S." and "World War I." can end a sentence; exponents and ordinals in `<sup>` are kept; the Code blocks setting covers Markdown, HTML files and EPUBs; EPUB encoding, language, footnotes and DRM-encrypted chapters.
+- Web import: tables with colspan, rowspan and several heading rows; inline code in a sentence is kept; one notice for wrapped code blocks; "next post" links aren't added as page 2; footnotes and reference sections left out; bot-check pages tried in the off-screen browser; `<meta refresh>` followed.
+
+**Suspected, to check on the phone**
+- Two-column PDFs (academic papers) may come out with the columns' lines interleaved.
+- Newspaper-style columns in photos may be read as a table.
+- Two items opened quickly one after the other may finish loading out of order.
+- The 15-minute guard against devices resuming playback uses Media3's deprecated `onPlayerCommandRequest`; check it still runs.
+- Very large shared text plus HTML may still come close to Android's 1 MB limit for intents.
+- Library documents are saved without fsync, so a power cut right after a save could leave an empty file; library import loads the whole export into memory.
+
 ### Second review (November 17, 2026)
 A full pass over the code (playback, notifications, sharing, importing, library, reader, voices, settings, startup, build) plus a fresh-install run on the emulator. Most findings are fixed, each in its own commit; what's left is below. The items after this section are still open from the first review.
 
@@ -90,6 +108,14 @@ These are described in their own sections:
 - Reading tables aloud, with optional on-device summaries (play build)
 - Markdown and HTML file import
 - Remaining: test on common news sites
+- Ideas from the November 27 review:
+  - Use the page's JSON-LD `articleBody` and its AMP version as other candidates, and keep the best text
+  - Scroll the off-screen browser so pages that load more text on scroll are complete
+  - Shape tables and code after Readability, on the kept content only, so sidebar tables aren't summarized and then dropped (also needed for "Change table and code reading for the current article")
+  - Read math from its alt text or TeX annotation instead of leaving a gap
+  - Spoken cues for quotes ("Quote… End of quote"), numbered lists and embedded videos
+  - Table summaries in the article's language, and say when a long table was shortened for the model
+  - Hacker News and Reddit link posts: offer to import the linked article
 
 ## Sharing
 
@@ -152,6 +178,7 @@ Settings → Notification reading. Off by default; needs notification access.
 - Attachments in chats (voice messages, photos, videos, GIFs, stickers, documents, locations, contacts, polls) are recognized from WhatsApp's emoji labels or the attached file's type. Within a conversation they're named ("Voice message, 12 seconds.", "Photo: At the beach") instead of reading the emoji. A chat with only attachments and no captions gets no notification unless the app has Auto-play on; then it's announced ("WhatsApp. New voice message from Tim Jones."). Deleted messages are skipped.
 - A one-time card on the home screen suggests it once the library has items.
 - To check: whether Android allows auto-play to start the playback service from the background (there's a fallback that reads in place), and how WhatsApp's notifications look in practice.
+- To decide: hide sender names from the lock screen and car display while a notification is read (today the readout's title, such as "Mom · 3 messages", shows there); and whether conversations allowed through Do Not Disturb should be read during it.
 
 ## Reading
 
@@ -176,6 +203,25 @@ Choose how web addresses written in the text are read.
 - Today every address is already read as "link to [site]" ([SpeechText.kt](core/text/src/main/kotlin/app/murmur/text/SpeechText.kt)), with no setting. This item adds the setting and the Skip option.
 - Link text in web articles (the words you'd tap on) is read as normal text either way.
 
+### Numbers, dates and symbols — Planned
+Read numbers and symbols the way a person would, instead of leaving them to the voice. Today only links, emails, "&" and "%" are changed ([SpeechText.kt](core/text/src/main/kotlin/app/murmur/text/SpeechText.kt)).
+- Years ("1999") vs. numbers, ordinals ("21st"), times ("10:30", "3pm"), dates ("2026-11-27", "Nov 27")
+- Money with cents ("$249.98", "€5", "£3m"), percentages, ranges with an en dash ("$200–$400", "1914–1918")
+- Units ("55A", "240V", "5/8\"", "°F"), fractions, negative numbers, phone numbers read digit by digit
+- Roman numerals in names ("Chapter IV", "World War II"), bullets, and emoji (left out or named briefly)
+- The words added ("and", "percent", "link to") follow the article's language
+
+### Smarter code reading — Idea
+- Say the language and length: "Kotlin code, 12 lines" (from the code fence or `class="language-…"`)
+- In code that's read, say names the way they're meant: "getUserName" as "get user name", "max_speed" as "max speed", "src/main/App.kt" as "App dot k t"; read operators (`==`, `->`, `&&`) as words
+- A mode that reads only function and class names and comments
+
+### Smarter table reading — Idea
+- A short spoken summary for number columns (highest, lowest, total) without AI
+- Units from a column heading ("Price ($)") attached to each value
+- Don't repeat long column headings on every row of a long table
+- Tables in digital PDFs, using the text positions (see Better PDF layout)
+
 ### Change table and code reading for the current article — Planned
 Switch how the open article handles tables while listening, without changing the default in Settings.
 - **Tables**: Skip, Read row by row, Summarize with AI (when the phone supports it)
@@ -195,6 +241,17 @@ Playback sometimes started again when it wasn't wanted. Fixes:
 - **Interruptions:** after a call or another app takes the audio, Murmur resumes only if the interruption was shorter than 2 minutes, and only the same article.
 - **Notifications:** pausing while a notification is read keeps the article paused afterward.
 - **Scrolling:** outside reader mode, scrolling no longer moves where listening continues.
+
+### Faster and steadier playback — Planned
+Found in the November 27 review:
+- Stop synthesis early after Pause, Seek or a speed change (sherpa-onnx can stop through its callback), so Kokoro doesn't finish a long stale sentence first
+- Change speed without restarting the sentence, and keep the last sentences so Previous and Rewind are instant
+- Skip a sentence the voice can't synthesize and keep reading
+- A wake lock while synthesis runs with the screen off, if playback stalls on slow phones
+- Load the voice while a shared page is imported, so reading starts sooner
+- The media notification's subtitle shouldn't change every sentence (car displays flicker)
+- Sleep timer: End of chapter, fade out, add 5 minutes; keep counting correctly while the phone sleeps
+- After a restart, Play from headphones, the car or the system media controls resumes the last item (Media3 `onPlaybackResumption`); Up next is kept and can be reordered
 
 ### Slower and Faster in the notification — Done
 The media notification's Speed button, which stepped up through 1.0×–2.0× and wrapped back to 1.0×, is replaced by Slower and Faster buttons ([MediaButtons.kt](app/src/main/java/app/murmur/playback/MediaButtons.kt)).
@@ -235,6 +292,23 @@ PDFs without a text layer, or with some scanned pages, are read with ML Kit text
 - **Original files**: imported PDFs and images are kept in `files/originals`, and **Open original** (item menu and reader menu) opens them in the phone's PDF viewer or gallery. Left out of cloud backup because of their size, and not included in library export. Deleted with the item.
 - PDFs imported before this change, and PDFs from web links, have no kept file (web links open the page instead).
 - Not yet: several images shared at once as one item (pages of a scanned letter, for example).
+
+### Better PDF layout — Planned
+Use where each piece of text is on the page (PDFBox's text positions) rather than reading line by line:
+- Two-column pages in reading order
+- Headings found by font size, as chapters; PDF bookmarks as chapters when there are any
+- Footnotes at the bottom of a page left out or read at the end, and footnote numbers in the text left out
+- Running headers and footers found by position as well as by repeated text
+- Tables, the same way text recognition finds them in scans
+- Progress and Cancel while scanned pages are recognized
+
+### More formats — Idea
+- EPUB chapter names from the book's table of contents
+- OpenDocument text (.odt), RTF, FB2, and Markdown, CSV and TSV files in the file picker and share menu
+- Project Gutenberg books: leave out the license header and footer, and find "CHAPTER I" headings
+- Recognize a file's format from its contents when it has no extension
+- Text recognition for other scripts (Chinese, Japanese, Korean, Devanagari)
+- A language guess for PDFs and text files, so the right voice is used
 
 ### Word documents (.docx) — Planned
 Open and share Word documents. Today .docx files can't be picked from the Add menu or shared to Murmur.
