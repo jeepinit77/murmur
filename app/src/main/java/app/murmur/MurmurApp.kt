@@ -17,6 +17,7 @@ import app.murmur.web.tableAi
 import app.murmur.web.WebViewRenderer
 import app.murmur.library.LibraryStore
 import app.murmur.playback.Reader
+import app.murmur.playback.ScreenState
 import app.murmur.playback.SoundCues
 import app.murmur.settings.Settings
 import app.murmur.voice.SherpaVoiceSource
@@ -115,6 +116,8 @@ class AppContainer(context: Context) {
     val siteIcons = SiteIcons(context, http, appScope)
     val imports by lazy { Imports(context, importer, web, library, settings, siteIcons) }
     val reader = Reader(context, appScope, voices, settings, library)
+    /** Screen on or off; the media notification only follows the sentence while it's on. */
+    val screen = ScreenState(context)
     /** Table summaries postponed because Gemini Nano only runs while Murmur is on screen. */
     val pendingTables by lazy { PendingTableSummaries(library, settings, tableAi, reader, appScope) }
     /** Loading and error sounds, driven by the reader's state. */

@@ -275,7 +275,7 @@ class PlaybackService : MediaSessionService() {
 
         /** One player per process, reused if the service is recreated. */
         fun speechPlayer(context: Context): SpeechPlayer =
-            sharedPlayer ?: SpeechPlayer(context.container.reader, context.container.settings, context.container.appScope).also { sharedPlayer = it }
+            sharedPlayer ?: SpeechPlayer(context.container.reader, context.container.settings, context.container.screen.on, context.container.appScope).also { sharedPlayer = it }
 
         fun speak(context: Context, request: SpeakRequest) {
             ContextCompat.startForegroundService(context, speakIntent(context, request))

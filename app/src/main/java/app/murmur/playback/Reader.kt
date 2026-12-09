@@ -37,6 +37,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -376,7 +377,9 @@ class Reader(
 
     // ---- Streaming pipeline --------------------------------------------------------------
 
-    private class Chunk(val index: Int, val samples: FloatArray, val sampleRate: Int)
+    private class Chunk(val index: Int, val samples: FloatArray, val sampleRate: Int) {
+        val durationMs: Long get() = samples.size * 1000L / sampleRate
+    }
 
     private fun startLoop(content: ReaderContent, from: Int) {
         playJob?.cancel()
@@ -405,7 +408,11 @@ class Reader(
         }
     }
 
-    /** Synthesizes a few segments ahead while an [AudioTrack] plays what is ready. */
+    /**
+     * Synthesizes ahead of playback while an [AudioTrack] plays what is ready. How far ahead is
+     * measured in seconds of audio rather than sentences, so a long sentence after a few short
+     * ones still has enough audio in front of it and playback doesn't run dry while it's made.
+     */
     private suspend fun streamPcm(source: PcmVoiceSource, voice: Voice, content: ReaderContent, from: Int) = coroutineScope {
         val speed = _state.value.speed
         // Neural models sound best up to ~1.6x; go faster with pitch-preserving time-stretch.
@@ -414,11 +421,21 @@ class Reader(
         val pauseShort = 90
         val pausePara = settings.paragraphPauseMs.value
 
-        val chunks = Channel<Chunk>(capacity = LOOKAHEAD)
+        // Audio synthesized but not yet handed to the track, in milliseconds of listening time.
+        val aheadMs = MutableStateFlow(0L)
+        fun listeningMs(chunk: Chunk) = (chunk.durationMs / trackSpeed).toLong()
+        val chunks = Channel<Chunk>(Channel.UNLIMITED)
         launch(Dispatchers.Default) {
             try {
+                suspend fun emit(chunk: Chunk) {
+                    aheadMs.update { it + listeningMs(chunk) }
+                    chunks.send(chunk)
+                }
                 var first = true
                 for (i in from until content.segments.size) {
+                    // Fill up to AHEAD_HIGH_MS, then rest until playback is down to AHEAD_LOW_MS,
+                    // so the CPU works in longer stretches and sleeps in between.
+                    if (aheadMs.value >= AHEAD_HIGH_MS) aheadMs.first { it <= AHEAD_LOW_MS }
                     val seg = content.segments[i]
                     val text = SpeechText.normalize(seg.text)
                     val pieces = if (first) SpeechText.splitForFastStart(text) else listOf(text)
@@ -426,12 +443,15 @@ class Reader(
                     var rate = 0
                     for (piece in pieces) {
                         if (!isSpeakable(piece)) continue
+                        val began = SystemClock.elapsedRealtime()
                         val audio = source.synthesize(voice, piece, modelSpeed)
                         rate = audio.sampleRate
-                        chunks.send(Chunk(i, Pcm.trimSilence(audio.samples, rate), rate))
+                        val chunk = Chunk(i, Pcm.trimSilence(audio.samples, rate), rate)
+                        Log.d(TAG, "Sentence $i: ${chunk.durationMs} ms of audio took ${SystemClock.elapsedRealtime() - began} ms, ${aheadMs.value} ms ready ahead")
+                        emit(chunk)
                     }
                     if (rate > 0) {
-                        chunks.send(Chunk(i, Pcm.silence(rate, if (seg.endsParagraph) pausePara else pauseShort), rate))
+                        emit(Chunk(i, Pcm.silence(rate, if (seg.endsParagraph) pausePara else pauseShort), rate))
                     }
                 }
                 chunks.close()
@@ -448,7 +468,18 @@ class Reader(
             // Every track made here is released here: when the article ends, and when playback is
             // cancelled (pause, seek, speed change) even if a newer track replaced it meanwhile.
             try {
-            for (chunk in chunks) {
+            while (true) {
+                val chunk = chunks.tryReceive().getOrNull() ?: run {
+                    // Nothing ready: note how long the track goes silent waiting for the next audio.
+                    val waitFrom = SystemClock.elapsedRealtime()
+                    val left = t?.let { queuedMs(it, written, trackSpeed) } ?: 0L
+                    val r = chunks.receiveCatching()
+                    r.exceptionOrNull()?.let { throw it }
+                    r.getOrNull()?.also {
+                        val gap = SystemClock.elapsedRealtime() - waitFrom - left
+                        if (t != null && gap > STALL_LOG_MS) Log.w(TAG, "Audio ran out for $gap ms waiting for sentence ${it.index}")
+                    }
+                } ?: break
                 if (t == null || trackRate != chunk.sampleRate) {
                     t?.let { releaseTrack(it) }
                     t = newTrack(chunk.sampleRate, trackSpeed)
@@ -461,6 +492,7 @@ class Reader(
                     }
                 }
                 written += writeBlocking(t, chunk.samples)
+                aheadMs.update { it - listeningMs(chunk) }
             }
             // Let the tail of the last sentence play out.
             if (t != null) {
@@ -473,6 +505,13 @@ class Reader(
                 t?.let { releaseTrack(it) }
             }
         }
+    }
+
+    /** Milliseconds of listening still in [t]'s buffer, of the [written] frames given to it. */
+    private fun queuedMs(t: AudioTrack, written: Long, speed: Float): Long {
+        val rate = trackRate.takeIf { it > 0 } ?: return 0L
+        val left = written - (t.playbackHeadPosition.toLong() and 0xffffffffL)
+        return if (left <= 0) 0L else (left * 1000 / rate / speed).toLong()
     }
 
     /**
@@ -637,6 +676,8 @@ class Reader(
     // ---- Audio focus / headphones --------------------------------------------------------
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        // Another app taking the audio (a call, navigation, a notification sound) pauses reading.
+        Log.i(TAG, "Audio focus change: $change")
         scope.launch {
             when (change) {
                 AudioManager.AUDIOFOCUS_LOSS -> pause()
@@ -716,7 +757,11 @@ class Reader(
         private const val FOCUS_RESUME_LIMIT_MS = 2 * 60_000L
         /** After being paused this long, Play from headphones, cars and other devices is ignored. */
         const val DEVICE_PLAY_LIMIT_MS = 15 * 60_000L
-        private const val LOOKAHEAD = 4
+        /** Synthesize until this much listening is ready, then rest until it's down to [AHEAD_LOW_MS]. */
+        private const val AHEAD_HIGH_MS = 40_000L
+        private const val AHEAD_LOW_MS = 15_000L
+        /** Silences longer than this, waiting for audio, are logged. */
+        private const val STALL_LOG_MS = 300L
         private const val MAX_MODEL_SPEED = 1.6f
         private val RETRY_DELAYS_MS = longArrayOf(300, 800, 2000)
     }

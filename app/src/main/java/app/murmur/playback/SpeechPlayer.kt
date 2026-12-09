@@ -15,6 +15,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import app.murmur.settings.Settings
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
@@ -26,11 +27,33 @@ import kotlinx.coroutines.launch
  * moves roughly with speech and scrubbing it jumps to the matching sentence.
  */
 @OptIn(UnstableApi::class)
-class SpeechPlayer(private val reader: Reader, private val settings: Settings, scope: CoroutineScope) : SimpleBasePlayer(Looper.getMainLooper()) {
+class SpeechPlayer(
+    private val reader: Reader,
+    private val settings: Settings,
+    screenOn: StateFlow<Boolean>,
+    scope: CoroutineScope,
+) : SimpleBasePlayer(Looper.getMainLooper()) {
+
+    /**
+     * The sentence the notification and lock screen show. While the screen is off it stays put,
+     * so moving to the next sentence doesn't rebuild the notification every few seconds when
+     * nobody can see it; it catches up as soon as the screen comes on, and when reading pauses
+     * or ends. Play, pause, a new item, an error and the end still show at once.
+     */
+    private var shownIndex = reader.state.value.currentIndex
+    private var shownDocId = reader.state.value.docId
 
     init {
         scope.launch {
-            combine(reader.state, reader.content, settings.rewindSeconds) { s, c, _ -> s to c }.collect { invalidateState() }
+            combine(reader.state, reader.content, settings.rewindSeconds, screenOn) { s, _, _, on -> s to on }.collect { (s, on) ->
+                if (on || s.docId != shownDocId || !s.playWhenReady || s.ended) {
+                    shownIndex = s.currentIndex
+                    shownDocId = s.docId
+                }
+                // Media3 compares the new state with the last one and only updates the
+                // notification when something it shows changed.
+                invalidateState()
+            }
         }
     }
 
@@ -64,14 +87,15 @@ class SpeechPlayer(private val reader: Reader, private val settings: Settings, s
             return builder.setPlaybackState(Player.STATE_IDLE).setPlaylist(emptyList()).build()
         }
 
+        val index = if (s.docId == shownDocId) shownIndex.coerceIn(0, (s.segmentCount - 1).coerceAtLeast(0)) else s.currentIndex
         val subtitle = when {
             s.error != null -> s.error
             s.playWhenReady && s.buffering -> "Preparing audio…"
             s.segmentCount > 0 && content != null -> {
-                val remaining = content.charOffsets.last() - content.charOffsets[s.currentIndex.coerceIn(0, content.segments.size)]
-                "Sentence ${s.currentIndex + 1} of ${s.segmentCount} · ${timeLeft(remaining, s.speed)}"
+                val remaining = content.charOffsets.last() - content.charOffsets[index.coerceIn(0, content.segments.size)]
+                "Sentence ${index + 1} of ${s.segmentCount} · ${timeLeft(remaining, s.speed)}"
             }
-            s.segmentCount > 0 -> "Sentence ${s.currentIndex + 1} of ${s.segmentCount}"
+            s.segmentCount > 0 -> "Sentence ${index + 1} of ${s.segmentCount}"
             else -> "Preparing…"
         }
         val metadata = MediaMetadata.Builder()
@@ -88,7 +112,7 @@ class SpeechPlayer(private val reader: Reader, private val settings: Settings, s
             .setIsSeekable(content != null)
             .setDurationUs(if (durationMs == C.TIME_UNSET) C.TIME_UNSET else durationMs * 1000)
             .build()
-        val positionMs = content?.let { msForChars(it.charOffsets[s.currentIndex.coerceIn(0, it.segments.size)]) } ?: 0L
+        val positionMs = content?.let { msForChars(it.charOffsets[index.coerceIn(0, it.segments.size)]) } ?: 0L
 
         return builder
             .setPlaylist(listOf(item))
