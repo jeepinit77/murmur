@@ -20,9 +20,9 @@ import java.util.concurrent.Executors
  */
 class Synthesizer(private val voices: VoiceRepository) {
 
-    private val thread = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "murmur-tts").apply { priority = Thread.MAX_PRIORITY - 1 }
-    }
+    // Normal priority: the reader keeps plenty of audio ready ahead, so synthesis doesn't need to
+    // jump the queue, and a high priority pushes the work onto the fast, power-hungry cores.
+    private val thread = Executors.newSingleThreadExecutor { r -> Thread(r, "murmur-tts") }
     private val dispatcher = thread.asCoroutineDispatcher()
 
     private var loadedId: String? = null
@@ -61,7 +61,9 @@ class Synthesizer(private val voices: VoiceRepository) {
     }
 
     private fun configFor(type: EngineType, f: VoiceFiles): OfflineTtsConfig {
-        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        // Two threads make speech faster than it plays on current phones. More threads mostly add
+        // power draw (and heat, which slows the CPU) for little gain in speed.
+        val threads = Runtime.getRuntime().availableProcessors().coerceAtMost(2)
         val model = when (type) {
             EngineType.KOKORO -> OfflineTtsModelConfig(
                 kokoro = OfflineTtsKokoroModelConfig(
