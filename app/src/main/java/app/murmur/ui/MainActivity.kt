@@ -32,6 +32,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import app.murmur.container
 import app.murmur.playback.PlaybackService
+import app.murmur.R
+import app.murmur.library.Imports
 import app.murmur.library.Origin
 import app.murmur.playback.SpeakRequest
 import app.murmur.ui.screens.LibraryScreen
@@ -279,15 +281,33 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    /** Files opened with "Open with Murmur", by address, and the library item each became. */
+    private val openedFiles by lazy { getSharedPreferences("opened_files", MODE_PRIVATE) }
+
     /** "Open with Murmur" for PDF/EPUB files: import, show the reader and start reading. */
     fun importAndPlay(uri: Uri, mime: String?, sender: String? = null) {
         val c = container
         val command = c.reader.beginSelection()
         lifecycleScope.launch {
             try {
-                val outcome = c.imports.withOrigin(Origin.OPENED, sender) { c.imports.save(c.importer.fromUri(uri, mime)) }
+                val outcome = try {
+                    c.imports.withOrigin(Origin.OPENED, sender) { c.imports.save(c.importer.fromUri(uri, mime)) }
+                        .also { openedFiles.edit().putString(uri.toString(), it.meta.id).apply() }
+                } catch (e: SecurityException) {
+                    // Android can relaunch Murmur with an old "Open with" request (after an update,
+                    // or from Recents) once access to the file has ended. Show the item it opened.
+                    val id = openedFiles.getString(uri.toString(), null)
+                    val meta = id?.let { c.library.meta(it) }
+                    val doc = meta?.let { c.library.load(it.id) }
+                    if (meta == null || doc == null) {
+                        Toast.makeText(this@MainActivity, R.string.file_access_ended, Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
+                    Imports.Outcome(meta, doc, existing = true)
+                }
+                if (outcome.existing) Toast.makeText(this@MainActivity, R.string.resuming_saved, Toast.LENGTH_SHORT).show()
                 val opened = c.reader.open(
-                    outcome.meta.id, outcome.document, startIndex = 0,
+                    outcome.meta.id, outcome.document, startIndex = if (outcome.existing) null else 0,
                     autoplay = c.voices.hasAnyInstalled(), command = command,
                 )
                 if (opened) pendingRoute.value = ROUTE_NOW_PLAYING

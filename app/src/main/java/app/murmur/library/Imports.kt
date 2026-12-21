@@ -21,6 +21,7 @@ import app.murmur.web.UrlNormalizer
 import app.murmur.web.WebImporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
@@ -111,6 +112,15 @@ class Imports(
     }
 
     suspend fun save(imported: Imported, urlKeys: List<String> = emptyList()): Outcome {
+        // The same file opened or shared again: resume the copy already in the library.
+        imported.original?.let { file ->
+            sameFile(file, imported.kind)?.let { meta ->
+                library.load(meta.id)?.let { doc ->
+                    withContext(Dispatchers.IO) { file.delete() }
+                    return Outcome(meta, doc, existing = true)
+                }
+            }
+        }
         val count = withContext(Dispatchers.Default) { SentenceSegmenter().segment(imported.document).size }
         val added = library.add(imported.document, imported.source, imported.kind, count, urlKeys)
         val meta = imported.original?.let { library.setOriginal(added.id, it) } ?: added
@@ -177,6 +187,43 @@ class Imports(
     /** Imports a page and starts downloading its site icon in the background. */
     private suspend fun webImport(url: String, options: ExtractOptions, titleHint: String?, onStage: (String) -> Unit = {}): WebImport =
         web.import(url, options, titleHint, onStage).also { siteIcons.fetch(it.imported.source, it.iconUrls) }
+
+    /** A ready library item whose saved original has exactly the same bytes as [file]. */
+    private suspend fun sameFile(file: File, kind: String): DocMeta? = withContext(Dispatchers.IO) {
+        val size = file.length()
+        library.docs.value
+            .filter { it.kind == kind && it.status == DocStatus.READY }
+            .firstOrNull { meta ->
+                val saved = library.originalFile(meta) ?: return@firstOrNull false
+                saved.length() == size && sameBytes(saved, file)
+            }
+    }
+
+    private fun sameBytes(a: File, b: File): Boolean {
+        a.inputStream().use { x ->
+            b.inputStream().use { y ->
+                val bufA = ByteArray(64 * 1024)
+                val bufB = ByteArray(64 * 1024)
+                while (true) {
+                    val n = x.fill(bufA)
+                    val m = y.fill(bufB)
+                    if (n != m || !bufA.copyOf(n).contentEquals(bufB.copyOf(m))) return false
+                    if (n == 0) return true
+                }
+            }
+        }
+    }
+
+    /** Reads until [buf] is full or the stream ends; returns how many bytes were read. */
+    private fun java.io.InputStream.fill(buf: ByteArray): Int {
+        var total = 0
+        while (total < buf.size) {
+            val n = read(buf, total, buf.size - total)
+            if (n < 0) break
+            total += n
+        }
+        return total
+    }
 
     private suspend fun existing(vararg keys: String): Outcome? {
         val meta = library.findByUrlKey(*keys)?.takeIf { it.status == DocStatus.READY } ?: return null
