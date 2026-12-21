@@ -16,3 +16,8 @@ app/libs/.sherpa-version
 
 .claude/settings.local.json
 .claude/.deploy/
+
+# Private review notes and scratch files
+APP_REVIEW.md
+APP_REVIEW_PLAN.md
+tmp/
