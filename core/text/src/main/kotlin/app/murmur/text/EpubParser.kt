@@ -15,6 +15,24 @@ import java.util.zip.ZipFile
 
 /** Minimal EPUB 2/3 reader: container.xml → OPF → spine order → paragraphs per chapter. */
 object EpubParser {
+    /** One chapter or file of the book, expanded. */
+    const val MAX_ENTRY_BYTES = 32L * 1024 * 1024
+    /** Everything read from the book, expanded. */
+    const val MAX_BOOK_BYTES = 256L * 1024 * 1024
+    const val TOO_LARGE = "This book is too large to read"
+
+    private fun readLimited(input: java.io.InputStream, limit: Long): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var size = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) return out.toByteArray()
+            size += n
+            if (size > limit) throw java.io.IOException(TOO_LARGE)
+            out.write(buf, 0, n)
+        }
+    }
 
     /** @param tables how data tables in the book are read; see [TableShaping]. */
     fun parse(
@@ -23,8 +41,14 @@ object EpubParser {
         summarizer: TableSummarizer = TableReader,
         code: CodeMode = CodeMode.READ,
     ): Document = ZipFile(file).use { zip ->
-        fun read(path: String): String? =
-            zip.getEntry(path)?.let { e -> zip.getInputStream(e).use { decode(it.readBytes()) } }
+        // Entry sizes in a zip can be false, so limits are counted while reading: a book is
+        // compressed, and a small file could otherwise expand to fill memory.
+        var total = 0L
+        fun read(path: String): String? = zip.getEntry(path)?.let { e ->
+            val bytes = zip.getInputStream(e).use { readLimited(it, minOf(MAX_ENTRY_BYTES, MAX_BOOK_BYTES - total)) }
+            total += bytes.size
+            decode(bytes)
+        }
 
         val container = read("META-INF/container.xml") ?: error("Not an EPUB: missing container.xml")
         val opfPath = Jsoup.parse(container, "", Parser.xmlParser())

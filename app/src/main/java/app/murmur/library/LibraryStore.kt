@@ -119,6 +119,9 @@ class LibraryStore(context: Context, private val scope: CoroutineScope) {
     init {
         scope.launch(Dispatchers.IO) {
             try {
+                // A restore cut off by the process ending leaves its staging folder behind.
+                // Restores wait for loading, so none is running yet.
+                dir.listFiles { f -> f.isDirectory && f.name.startsWith(RESTORE_PREFIX) }?.forEach { it.deleteRecursively() }
                 val list = readIndex()
                 _docs.value = list.sortedByDescending { it.addedAt }
                 _progress.value = list.associate { it.id to progressPrefs.getInt(it.id, 0) }
@@ -398,50 +401,138 @@ class LibraryStore(context: Context, private val scope: CoroutineScope) {
     /**
      * Adds the items in an exported library to this one, with their progress and Done state.
      * Items already here (same id, or the same web address) are skipped. Returns how many were added.
+     *
+     * The export is untrusted input. Documents are streamed to a staging folder under size limits
+     * (so a huge or malicious file can't exhaust memory or storage), every item is checked before
+     * anything is published, and the current library is only changed at the end: a restore that
+     * fails or is interrupted leaves it as it was.
      */
     suspend fun importFrom(input: java.io.InputStream): Int = withContext(Dispatchers.IO) {
         loaded.await()
-        val entries = HashMap<String, ByteArray>()
+        val staging = File(dir, "$RESTORE_PREFIX${System.nanoTime()}").apply { mkdirs() }
+        try {
+            restore(input, staging)
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+
+    private suspend fun restore(input: java.io.InputStream, staging: File): Int {
+        var index: ByteArray? = null
+        var progressBytes: ByteArray? = null
+        var finishedBytes: ByteArray? = null
+        val staged = HashMap<String, File>()
+        var total = 0L
+        var count = 0
         java.util.zip.ZipInputStream(input).use { zip ->
             while (true) {
                 val e = zip.nextEntry ?: break
-                // Only the files an export contains, and only document names that are plain ids.
-                val ok = e.name == EXPORT_INDEX || e.name == EXPORT_PROGRESS || e.name == EXPORT_FINISHED ||
-                    EXPORT_DOCUMENT.matches(e.name)
-                if (ok && !e.isDirectory) entries[e.name] = zip.readBytes()
+                if (e.isDirectory) continue
+                if (++count > MAX_RESTORE_ENTRIES) throw IOException("This library export has too many files")
+                val budget = MAX_RESTORE_BYTES - total
+                // Only the files an export contains, each read once; repeats of a name are ignored.
+                val name = e.name
+                val small = minOf(MAX_RESTORE_SMALL_BYTES, budget)
+                when {
+                    name == EXPORT_INDEX && index == null -> index = zip.readLimited(small).also { total += it.size }
+                    name == EXPORT_PROGRESS && progressBytes == null -> progressBytes = zip.readLimited(small).also { total += it.size }
+                    name == EXPORT_FINISHED && finishedBytes == null -> finishedBytes = zip.readLimited(small).also { total += it.size }
+                    EXPORT_DOCUMENT.matches(name) -> {
+                        val id = name.removePrefix("documents/").removeSuffix(".json")
+                        if (id !in staged) {
+                            val file = File(staging, "$id.json")
+                            total += zip.copyLimited(file, minOf(MAX_RESTORE_DOCUMENT_BYTES, budget))
+                            staged[id] = file
+                        }
+                    }
+                }
             }
         }
-        val index = entries[EXPORT_INDEX]?.toString(Charsets.UTF_8) ?: throw IOException("This isn't a Murmur library export")
-        val incoming = runCatching { json.decodeFromString(ListSerializer(DocMeta.serializer()), index) }
+
+        val indexText = index?.toString(Charsets.UTF_8) ?: throw IOException("This isn't a Murmur library export")
+        val array = runCatching { json.parseToJsonElement(indexText).jsonArray }
             .getOrElse { throw IOException("This library export can't be read") }
-        val progress = entries[EXPORT_PROGRESS]?.let {
+        // Decoded one at a time, so one damaged entry doesn't stop the rest.
+        val incoming = array.mapNotNull { runCatching { json.decodeFromJsonElement(DocMeta.serializer(), it) }.getOrNull() }
+        val progress = progressBytes?.let {
             runCatching { json.decodeFromString(MapSerializer(String.serializer(), Int.serializer()), it.toString(Charsets.UTF_8)) }.getOrNull()
         }.orEmpty()
-        val finished = entries[EXPORT_FINISHED]?.let {
+        val finished = finishedBytes?.let {
             runCatching { json.decodeFromString(ListSerializer(String.serializer()), it.toString(Charsets.UTF_8)) }.getOrNull()
         }.orEmpty().toSet()
+
+        // Check every item before changing anything.
+        val seen = HashSet<String>()
+        val candidates = incoming.mapNotNull { meta ->
+            if (!RESTORE_ID.matches(meta.id) || !seen.add(meta.id)) return@mapNotNull null
+            // Exports don't include original files, so an item can't refer to one here.
+            val clean = meta.copy(original = null, wordCount = meta.wordCount.coerceAtLeast(0), segmentCount = 0)
+            if (meta.status != DocStatus.READY) return@mapNotNull clean to null
+            val file = staged[meta.id] ?: return@mapNotNull null
+            val doc = runCatching { json.decodeFromString(Document.serializer(), file.readText()) }.getOrNull() ?: return@mapNotNull null
+            // Counted again rather than trusted, so restored progress can be kept in range.
+            clean.copy(segmentCount = SentenceSegmenter().segment(doc).size) to file
+        }
+
         val added = mutex.withLock {
             val current = _docs.value
             val ids = current.mapTo(HashSet()) { it.id }
             val keys = current.flatMapTo(HashSet()) { it.urlKeys }
-            val new = incoming.filter { meta ->
-                meta.id !in ids && meta.urlKeys.none { it in keys } &&
-                    (meta.status != DocStatus.READY || entries.containsKey("documents/${meta.id}.json"))
+            val new = ArrayList<Pair<DocMeta, File?>>()
+            for (candidate in candidates) {
+                val meta = candidate.first
+                // Also skips a second copy of the same web page within the export.
+                if (meta.id in ids || meta.urlKeys.any { it in keys }) continue
+                keys += meta.urlKeys
+                new += candidate
             }
-            for (meta in new) {
-                entries["documents/${meta.id}.json"]?.let { writeAtomically(File(dir, "${meta.id}.json"), it.toString(Charsets.UTF_8)) }
+            val moved = ArrayList<File>()
+            try {
+                for ((meta, file) in new) {
+                    if (file == null) continue
+                    val target = File(dir, "${meta.id}.json")
+                    if (!file.renameTo(target)) throw IOException("Couldn't save ${meta.title}")
+                    moved += target
+                }
+                val list = (current + new.map { it.first }).sortedByDescending { it.addedAt }
+                writeIndex(list)
+                _docs.value = list
+            } catch (e: Exception) {
+                // Leave the library as it was.
+                moved.forEach { it.delete() }
+                throw e
             }
-            val list = (current + new).sortedByDescending { it.addedAt }
-            writeIndex(list)
-            _docs.value = list
-            new
+            new.map { it.first }
         }
         for (meta in added) {
             // Restored progress isn't listening now, so it doesn't change the Last listened order.
-            progress[meta.id]?.let { setProgress(meta.id, it, listened = false) }
+            progress[meta.id]?.takeIf { it in 0 until meta.segmentCount }?.let { setProgress(meta.id, it, listened = false) }
             if (meta.id in finished) markFinished(meta.id, true)
         }
-        added.size
+        return added.size
+    }
+
+    /** Reads this zip entry whole, failing once it passes [limit] bytes. */
+    private fun java.util.zip.ZipInputStream.readLimited(limit: Long): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        copyLimitedTo(out, limit)
+        return out.toByteArray()
+    }
+
+    /** Writes this zip entry to [file], failing once it passes [limit] bytes. Returns its size. */
+    private fun java.util.zip.ZipInputStream.copyLimited(file: File, limit: Long): Long =
+        file.outputStream().buffered().use { copyLimitedTo(it, limit) }
+
+    private fun java.util.zip.ZipInputStream.copyLimitedTo(out: java.io.OutputStream, limit: Long): Long {
+        val buf = ByteArray(64 * 1024)
+        var size = 0L
+        while (true) {
+            val n = read(buf)
+            if (n < 0) return size
+            size += n
+            if (size > limit) throw IOException(TOO_LARGE)
+            out.write(buf, 0, n)
+        }
     }
 
     /**
@@ -503,7 +594,17 @@ class LibraryStore(context: Context, private val scope: CoroutineScope) {
         private const val EXPORT_INDEX = "murmur-library.json"
         private const val EXPORT_PROGRESS = "progress.json"
         private const val EXPORT_FINISHED = "done.json"
-        private val EXPORT_DOCUMENT = Regex("""documents/[A-Za-z0-9-]+\.json""")
+        private val EXPORT_DOCUMENT = Regex("""documents/[A-Za-z0-9-]{1,64}\.json""")
+        /** Item ids become file names, so only plain ids are restored. */
+        private val RESTORE_ID = Regex("""[A-Za-z0-9-]{1,64}""")
+        private const val RESTORE_PREFIX = "restore-"
+        private const val TOO_LARGE = "This library export is too large to restore"
+        /** The index, progress or Done list. */
+        private const val MAX_RESTORE_SMALL_BYTES = 32L * 1024 * 1024
+        private const val MAX_RESTORE_DOCUMENT_BYTES = 64L * 1024 * 1024
+        /** Everything in the export, expanded. */
+        private const val MAX_RESTORE_BYTES = 1024L * 1024 * 1024
+        private const val MAX_RESTORE_ENTRIES = 50_000
         /** Match counts above this show as "100+". */
         const val MAX_COUNTED_MATCHES = 100
     }

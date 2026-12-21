@@ -80,6 +80,23 @@ class ImportersTest {
         assertEquals(listOf("Chapter One", "It begins."), doc.chapters[0].paragraphs)
     }
 
+    @Test fun epubThatExpandsPastTheLimitIsRefused() {
+        // A chapter of blank space compresses to almost nothing but expands past the limit.
+        val file = File(tmp.root, "bomb.epub")
+        ZipOutputStream(file.outputStream()).use { z ->
+            fun put(name: String, s: String) { z.putNextEntry(ZipEntry(name)); z.write(s.toByteArray()); z.closeEntry() }
+            put("META-INF/container.xml", """<container><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>""")
+            put("content.opf", """<package><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>""")
+            z.putNextEntry(ZipEntry("c.xhtml"))
+            val block = ByteArray(1024 * 1024) { ' '.code.toByte() }
+            repeat((EpubParser.MAX_ENTRY_BYTES / block.size).toInt() + 1) { z.write(block) }
+            z.closeEntry()
+        }
+        assertTrue(file.length() < 1024 * 1024)
+        val e = org.junit.Assert.assertThrows(java.io.IOException::class.java) { EpubParser.parse(file) }
+        assertEquals(EpubParser.TOO_LARGE, e.message)
+    }
+
     @Test fun epubLanguageFootnotesPlusSignsAndEncryptedChapters() {
         val file = File(tmp.root, "notes.epub")
         ZipOutputStream(file.outputStream()).use { z ->
