@@ -20,4 +20,5 @@ app/libs/.sherpa-version
 # Private review notes and scratch files
 APP_REVIEW.md
 APP_REVIEW_PLAN.md
+COHERENCE_REVIEW.md
 tmp/
