@@ -348,4 +348,19 @@ class ReaderTest {
         assertEquals(1, manual.started)
         assertEquals(0, automatic.loads)
     }
+
+    @Test fun choosingASentenceIsNotListeningButHearingOneIs() = runTest {
+        mockStatic(Log::class.java).use {
+            reader = createReader(speaker)
+            reader.open("a", Document("a", chapters = listOf(Chapter(null, listOf("One. Two. Three.")))), autoplay = false)
+            reader.seekTo(1)
+            verify(library).setProgress("a", 1, false)
+            verify(library, never()).setProgress(anyString(), anyInt(), eq(true))
+            reader.play()
+            runCurrent()
+            finished.send(Unit) // "Two." has been heard; "Three." starts.
+            runCurrent()
+            verify(library).setProgress("a", 2, true)
+        }
+    }
 }

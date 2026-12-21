@@ -88,7 +88,7 @@ class Imports(
             val count = withContext(Dispatchers.Default) { SentenceSegmenter().segment(doc).size }
             library.replace(saved.id, doc, result.imported.source, result.imported.kind, count, result.urlKeys)
                 ?.let {
-                    library.setProgress(it.id, 0)
+                    library.setProgress(it.id, 0, listened = false)
                     return Outcome(it, doc, existing = false)
                 }
         }

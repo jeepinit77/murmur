@@ -68,7 +68,8 @@ class PendingTableSummaries(
             segments to (anchor?.let { PositionMapper.map(it, doc, segments) } ?: 0)
         }
         library.replace(meta.id, doc, meta.source, meta.kind, segments.size, emptyList()) ?: return true
-        library.setProgress(meta.id, index)
+        // Keeps the place in the changed text; it isn't listening.
+        library.setProgress(meta.id, index, listened = false)
         reader.replaceDocument(meta.id, doc, index)
         Log.i(TAG, "Summarized postponed tables in \"${meta.title}\"; ${doc.pendingTables.size} still waiting")
         return doc.pendingTables.isEmpty()

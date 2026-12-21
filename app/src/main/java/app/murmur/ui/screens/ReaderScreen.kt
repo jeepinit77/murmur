@@ -320,7 +320,8 @@ private fun ReaderScreenBody(
                 }
                 val saved = if (inPlayerNow) reader.state.value.currentIndex else c.library.progressOf(id)
                 if (l.second.getOrNull(saved) != l.second.getOrNull(index)) {
-                    if (inPlayerNow) reader.seekTo(index) else c.library.setProgress(id, index)
+                    // Reading silently moves the place but isn't listening (Last listened stays).
+                    if (inPlayerNow) reader.seekTo(index) else c.library.setProgress(id, index, listened = false)
                     movedByReading = true
                 }
             }

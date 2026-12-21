@@ -343,7 +343,12 @@ class LibraryStore(context: Context, private val scope: CoroutineScope) {
 
     fun progressOf(id: String): Int = _progress.value[id] ?: progressPrefs.getInt(id, 0)
 
-    fun setProgress(id: String, segmentIndex: Int, listened: Boolean = true) {
+    /**
+     * Saves where an item continues. [listened] is true only when this is speech being heard: it
+     * updates Last listened. Seeking, reading silently, restores and text maintenance move the place
+     * without changing listening history.
+     */
+    fun setProgress(id: String, segmentIndex: Int, listened: Boolean) {
         _progress.update { it + (id to segmentIndex) }
         progressPrefs.edit { putInt(id, segmentIndex) }
         if (listened) {

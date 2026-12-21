@@ -369,7 +369,8 @@ class Reader(
         beginSelection()
         val i = index.coerceIn(0, (content.segments.size - 1).coerceAtLeast(0))
         _state.update { it.copy(currentIndex = i, ended = false) }
-        saveProgress(content.docId, i)
+        // Playback records listening once the sentence is heard.
+        saveProgress(content.docId, i, listened = false)
         restartIfPlaying()
     }
 
@@ -557,7 +558,7 @@ class Reader(
                     if (chunk.index != _state.value.currentIndex || _state.value.buffering) {
                         withContext(Dispatchers.Main) {
                             _state.update { it.copy(currentIndex = chunk.index, buffering = false) }
-                            saveProgress(content.docId, chunk.index)
+                            saveProgress(content.docId, chunk.index, listened = true)
                         }
                     }
                     written += writeBlocking(t, chunk.samples, rate)
@@ -586,7 +587,7 @@ class Reader(
             if (!isSpeakable(text)) continue
             if (i != _state.value.currentIndex) {
                 _state.update { it.copy(currentIndex = i) }
-                saveProgress(content.docId, i)
+                saveProgress(content.docId, i, listened = true)
             }
             speakWithRetry(source, voice, text)
             if (seg.endsParagraph && pausePara > 0) delay(pausePara.toLong())
@@ -612,8 +613,9 @@ class Reader(
 
     private fun isSpeakable(text: String) = text.isNotBlank() && text.any { it.isLetterOrDigit() }
 
-    private fun saveProgress(docId: String, index: Int) {
-        if (!isEphemeral(docId)) library.setProgress(docId, index)
+    /** [listened]: the sentence is being spoken now, not just chosen. */
+    private fun saveProgress(docId: String, index: Int, listened: Boolean) {
+        if (!isEphemeral(docId)) library.setProgress(docId, index, listened)
     }
 
     private suspend fun onEnded(content: ReaderContent) {

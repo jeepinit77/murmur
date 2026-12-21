@@ -135,6 +135,16 @@ class LibraryRestoreTest {
         assertEquals("This isn't a Murmur library export", e.message)
     }
 
+    @Test fun movingThePlaceWithoutListeningKeepsLastListened() = runBlocking {
+        store.importFrom(export(index(meta("a")), document("a", "One. Two. Three.")))
+        store.setProgress("a", 1, listened = true)
+        val heard = store.lastListened.value.getValue("a")
+        Thread.sleep(5)
+        store.setProgress("a", 2, listened = false)
+        assertEquals(2, store.progressOf("a"))
+        assertEquals(heard, store.lastListened.value.getValue("a"))
+    }
+
     private class FakePrefs : SharedPreferences {
         val values = HashMap<String, Any?>()
         override fun getAll(): MutableMap<String, *> = values
