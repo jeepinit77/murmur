@@ -24,6 +24,13 @@ object OcrLayout {
     /** Longer lines side by side are more likely two columns of ordinary text. */
     private const val MAX_CELL_CHARS = 40
     private val SENTENCE_END = Regex("""[.!?:"”’)]$""")
+    private val HYPHEN_END = Regex("""\p{L}[-‐\u00AD]$""")
+    /** Line endings that carry on into the next line. */
+    private val RUNS_ON = Regex("""(?:[,;‐\u00AD-]|\b(?:and|or|but|the|a|an|of|to|in|with|for)\b)$""", RegexOption.IGNORE_CASE)
+    /** Taller text by this factor is a different size (a heading, a caption). */
+    private const val SIZE_CHANGE = 1.3
+    /** Space beyond the usual gap, in line heights, that separates paragraphs. */
+    private const val EXTRA_GAP = 0.5
 
     private class Table(val rows: List<List<String>>, val lines: List<OcrLine>) {
         val top get() = lines.minOf { it.top }
@@ -60,9 +67,11 @@ object OcrLayout {
             }
             parts += paragraphs
         }
-        for ((_, blockLines) in lines.groupBy { it.block }) {
-            val before = StringBuilder()
-            val after = StringBuilder()
+        val blocks = lines.filter { it.text.isNotBlank() }.groupBy { it.block }
+        val gap = typicalGap(blocks.values.map { b -> b.filter { it !in tableOf } })
+        for ((_, blockLines) in blocks) {
+            val before = ArrayList<OcrLine>()
+            val after = ArrayList<OcrLine>()
             var table: Table? = null
             for (line in blockLines) {
                 val t = tableOf[line]
@@ -70,17 +79,70 @@ object OcrLayout {
                     if (table == null) table = t
                     continue
                 }
-                val text = line.text.trim()
-                if (text.isEmpty()) continue
-                val into = if (table != null && line.top >= table.top) after else before
-                if (into.isNotEmpty()) into.append('\n')
-                into.append(text)
+                if (table != null && line.top >= table.top) after += line else before += line
             }
-            if (before.isNotEmpty()) parts += before.toString()
+            if (before.isNotEmpty()) parts += join(before, gap)
             table?.let(::addTable)
-            if (after.isNotEmpty()) parts += after.toString()
+            if (after.isNotEmpty()) parts += join(after, gap)
         }
         return parts.joinToString("\n\n")
+    }
+
+    /**
+     * A block's lines, one per line, with [PdfTextCleaner.PARAGRAPH_BREAK] between lines where
+     * the layout shows a deliberate break: a larger gap, a change of text size, an indented first
+     * line, or a line that ends although the next word would have fit. Recognition puts several
+     * paragraphs, a heading and its text, or a list in one block, and only positions show where
+     * one ends.
+     */
+    private fun join(lines: List<OcrLine>, typicalGap: Double): String {
+        if (lines.size < 2) return lines.joinToString("\n") { it.text.trim() }
+        val left = lines.minOf { it.left }
+        val right = lines.maxOf { it.right }
+        val breaks = BooleanArray(lines.size - 1) { i -> isBreak(lines[i], lines[i + 1], left, right, typicalGap) }
+        // A list or a set of short notes: most lines end on purpose, but a line close to
+        // the widest can't show it, so those lines end too unless they clearly run on.
+        if (breaks.size >= 2 && breaks.count { it } * 2 >= breaks.size) {
+            val runOn = breaks.indices.any { i -> !breaks[i] && (!startsItem(lines[i + 1]) || RUNS_ON.containsMatchIn(lines[i].text.trim())) }
+            if (!runOn) breaks.fill(true)
+        }
+        return buildString {
+            lines.forEachIndexed { i, line ->
+                if (i > 0) append(if (breaks[i - 1]) "\n${PdfTextCleaner.PARAGRAPH_BREAK}\n" else "\n")
+                append(line.text.trim())
+            }
+        }
+    }
+
+    private fun isBreak(a: OcrLine, b: OcrLine, left: Int, right: Int, typicalGap: Double): Boolean {
+        val textA = a.text.trim()
+        if (HYPHEN_END.containsMatchIn(textA)) return false
+        val h = maxOf(1, minOf(a.height, b.height)).toDouble()
+        // A heading in larger text, or small print after it.
+        if (maxOf(a.height, b.height) > h * SIZE_CHANGE) return true
+        if ((b.top - a.bottom) / h > typicalGap + EXTRA_GAP) return true
+        if (!startsItem(b)) return false
+        // An indented first line, under a line at the margin.
+        if (b.left - left > h * 1.5 && a.left - left < h * 0.5) return true
+        // The line ended early: the next line's first word would have fit after it.
+        val textB = b.text.trim()
+        val charWidth = (b.right - b.left).toDouble() / textB.length.coerceAtLeast(1)
+        val word = textB.substringBefore(' ').length
+        return a.right + (word + 1) * charWidth < right - h * 0.3
+    }
+
+    /** A line that can begin a new paragraph or item: a capital, a number, a bullet or a quote. */
+    private fun startsItem(line: OcrLine): Boolean {
+        val c = line.text.trim().firstOrNull() ?: return false
+        return c.isUpperCase() || c.isDigit() || c in "•▪◦·-–—*\"“‘'(["
+    }
+
+    /** The usual space between lines of a block, as a share of line height. */
+    private fun typicalGap(blocks: List<List<OcrLine>>): Double {
+        val gaps = blocks.flatMap { b ->
+            b.zipWithNext { x, y -> (y.top - x.bottom).toDouble() / maxOf(1, minOf(x.height, y.height)) }
+        }.filter { it > -0.5 }.sorted()
+        return if (gaps.isEmpty()) 0.3 else gaps[gaps.size / 2]
     }
 
     /** Lines grouped into rows by vertical overlap, each row left to right. */

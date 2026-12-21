@@ -114,4 +114,65 @@ class OcrLayoutTest {
         assertEquals("Name: Alpha. Note: First line of a note that wraps.", paragraphs[1])
         assertEquals("Name: Beta. Note: Short.", paragraphs[2])
     }
+
+    /** One block of lines at a steady size and spacing, each line as wide as its text. */
+    private fun block(top: Int, vararg lines: String, left: Int = 40, h: Int = 40, gap: Int = 12, block: Int = 0) =
+        lines.mapIndexed { i, t -> OcrLine(t, left, top + i * (h + gap), left + t.length * 18, top + i * (h + gap) + h, block) }
+
+    private fun read(lines: List<OcrLine>) = PdfTextCleaner.clean("t", listOf(OcrLayout.text(lines))).chapters.flatMap { it.paragraphs }
+
+    @Test fun keepsListLinesApart() {
+        assertEquals(
+            listOf("Shopping list", "2 cups flour", "1 egg", "Butter", "Milk"),
+            read(block(0, "Shopping list", "2 cups flour", "1 egg", "Butter", "Milk")),
+        )
+    }
+
+    @Test fun keepsShortNotesApart() {
+        assertEquals(
+            listOf("Meeting moved to Thursday", "Bring the slides", "Lunch is provided", "Call me if you can't make it"),
+            read(block(0, "Meeting moved to Thursday", "Bring the slides", "Lunch is provided", "Call me if you can't make it")),
+        )
+    }
+
+    @Test fun headingInLargerTextStartsItsOwnParagraph() {
+        val heading = OcrLine("Next steps", 40, 0, 400, 60, 0)
+        val body = block(80, "When the import finishes the document opens and", "reading starts from the first sentence.")
+        assertEquals(
+            listOf("Next steps", "When the import finishes the document opens and reading starts from the first sentence."),
+            read(listOf(heading) + body),
+        )
+    }
+
+    @Test fun largerGapSeparatesParagraphsInOneBlock() {
+        val first = block(0, "The first paragraph wraps across two lines and", "ends here without a period")
+        val second = block(160, "Then a second paragraph starts and keeps going", "onto a second line")
+        assertEquals(
+            listOf("The first paragraph wraps across two lines and ends here without a period", "Then a second paragraph starts and keeps going onto a second line"),
+            read(first + second),
+        )
+    }
+
+    @Test fun indentedFirstLineStartsAParagraph() {
+        val lines = block(0, "and so the first paragraph comes to its end", "with this line, which is long enough to fill") +
+            OcrLine("Another begins with an indent and runs on", 120, 104, 120 + 41 * 18, 144, 0) +
+            block(156, "across the full width of the column as well.")
+        val paragraphs = read(lines)
+        assertEquals(2, paragraphs.size)
+        assertEquals(true, paragraphs[1].startsWith("Another begins"))
+    }
+
+    @Test fun wrappedProseInANarrowColumnStaysTogether() {
+        // A phone screenshot: lines break wherever the next word doesn't fit, some before capitals.
+        val lines = listOf(
+            OcrLine("Murmur reads articles, books and", 40, 0, 640, 40, 0),
+            OcrLine("PDFs aloud on your phone. Open", 40, 52, 620, 92, 0),
+            OcrLine("Settings to choose a voice for", 40, 104, 600, 144, 0),
+            OcrLine("Reading and Notifications.", 40, 156, 520, 196, 0),
+        )
+        assertEquals(
+            listOf("Murmur reads articles, books and PDFs aloud on your phone. Open Settings to choose a voice for Reading and Notifications."),
+            read(lines),
+        )
+    }
 }

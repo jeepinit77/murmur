@@ -6,6 +6,12 @@ package app.murmur.text
  */
 object PdfTextCleaner {
 
+    /**
+     * A line holding only this always ends the paragraph (text recognition marks breaks it sees in
+     * the layout). A private-use character: never in real text, and not whitespace, so trimming keeps it.
+     */
+    const val PARAGRAPH_BREAK = "\uE000"
+
     /** "12", "Page 12", "12 of 40", "- 12 -", "— 12 —". */
     private val PAGE_NUMBER = Regex("""^[-–—\s]*(page\s*)?\d{1,4}(\s*(of|/)\s*\d{1,4})?[-–—\s]*$""", RegexOption.IGNORE_CASE)
     /** Front matter is often numbered "ii", "xiv" (lowercase only, so words aren't caught). */
@@ -78,6 +84,10 @@ object PdfTextCleaner {
 
             for (i in start until page.size) {
                 val line = page[i]
+                if (line == PARAGRAPH_BREAK) {
+                    flush()
+                    continue
+                }
                 if (line.isEmpty()) {
                     // A gap detected inside a page can also follow an unpunctuated heading.
                     if (SENTENCE_END.containsMatchIn(current) ||
