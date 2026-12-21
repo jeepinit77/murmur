@@ -20,7 +20,7 @@ import kotlin.math.abs
 
 /**
  * Murmur's own buttons in the system media player (notification, lock screen, watch, car):
- * Slower and Faster, which move one step through [SPEED_STEPS], and Rewind by the distance set in
+ * Slower and Faster, which move one step through [SpeedSteps], and Rewind by the distance set in
  * Settings. Each speed button shows the speed it moves to.
  *
  * Android's own media controls (notification and lock screen) have room for two of these beside
@@ -38,14 +38,8 @@ object MediaButtons {
     private val slowerCommand = SessionCommand(ACTION_SLOWER, Bundle.EMPTY)
     private val fasterCommand = SessionCommand(ACTION_FASTER, Bundle.EMPTY)
 
-    /** Speeds the Slower and Faster buttons move through; each one has a matching Media3 icon. */
-    val SPEED_STEPS = listOf(0.5f, 0.8f, 1.0f, 1.2f, 1.5f, 1.8f, 2.0f)
-
-    /** The step below [current], or null at the slowest. */
-    fun slowerSpeed(current: Float): Float? = SPEED_STEPS.lastOrNull { it < current - 0.01f }
-
-    /** The step above [current], or null at the fastest. */
-    fun fasterSpeed(current: Float): Float? = SPEED_STEPS.firstOrNull { it > current + 0.01f }
+    private fun slowerSpeed(current: Float) = SpeedSteps.slower(current)
+    private fun fasterSpeed(current: Float) = SpeedSteps.faster(current)
 
     /**
      * Slower first and Faster second, so each stays in the same place. At the slowest or fastest
@@ -162,4 +156,22 @@ object MediaButtons {
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
     }
+}
+
+/** Speeds the Slower and Faster media buttons move through. */
+object SpeedSteps {
+    /**
+     * Across the whole range the app allows. Media3 has numbered icons up to 2×; faster steps use
+     * its plain speed icon, and every button's name says the speed it moves to.
+     */
+    val ALL = (listOf(0.5f, 0.8f, 1.0f, 1.2f, 1.5f, 1.8f, 2.0f, 2.5f, 3.0f) + Settings.MIN_SPEED + Settings.MAX_SPEED)
+        .filter { it in Settings.MIN_SPEED..Settings.MAX_SPEED }
+        .distinct()
+        .sorted()
+
+    /** The step below [current], or null at the slowest. */
+    fun slower(current: Float): Float? = ALL.lastOrNull { it < current - 0.01f }
+
+    /** The step above [current], or null at the fastest. */
+    fun faster(current: Float): Float? = ALL.firstOrNull { it > current + 0.01f }
 }
