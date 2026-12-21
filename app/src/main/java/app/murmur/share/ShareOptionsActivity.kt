@@ -100,6 +100,7 @@ class ShareOptionsActivity : ComponentActivity() {
 
                 fun open() {
                     opening = scope.launch {
+                        val loading = c.workingSounds.documentLoad()
                         try {
                             val outcome = request.import(this@ShareOptionsActivity, onStage = { stage = it })
                             startActivity(
@@ -117,6 +118,8 @@ class ShareOptionsActivity : ComponentActivity() {
                             c.cues.playError()
                             Toast.makeText(this@ShareOptionsActivity, e.message ?: getString(R.string.nothing_to_read), Toast.LENGTH_LONG).show()
                             finish()
+                        } finally {
+                            loading.close()
                         }
                     }
                 }

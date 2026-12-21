@@ -628,6 +628,7 @@ private fun ReaderScreenBody(
                                         menuOpen = false
                                         reloading = true
                                         scope.launch {
+                                            val loading = c.workingSounds.documentLoad()
                                             try {
                                                 val (outcome, index) = c.imports.reload(meta.id)
                                                 val updated = outcome.document
@@ -640,6 +641,7 @@ private fun ReaderScreenBody(
                                             } catch (e: Exception) {
                                                 Toast.makeText(context, e.message ?: "Couldn't refresh the text", Toast.LENGTH_LONG).show()
                                             } finally {
+                                                loading.close()
                                                 reloading = false
                                             }
                                         }

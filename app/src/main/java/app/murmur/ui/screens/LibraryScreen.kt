@@ -262,6 +262,7 @@ fun LibraryScreen(
         busy = true
         val command = c.reader.beginSelection()
         scope.launch {
+            val loading = c.workingSounds.documentLoad()
             try {
                 val outcome = block { stage = it }
                 if (outcome.existing && announceSaved) Toast.makeText(context, R.string.resuming_saved, Toast.LENGTH_SHORT).show()
@@ -279,6 +280,7 @@ fun LibraryScreen(
                 c.cues.playError()
                 Toast.makeText(context, e.message ?: "Import failed", Toast.LENGTH_LONG).show()
             } finally {
+                loading.close()
                 busy = false
                 stage = null
             }

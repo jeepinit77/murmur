@@ -204,7 +204,7 @@ private fun PlaybackSettings() {
         SectionDivider(start = 14.dp)
         SwitchRow(
             title = "Loading and error sounds",
-            description = "Play a quiet tone while audio is being prepared, and a short sound if reading can't start.",
+            description = "Play a quiet sound while a document loads or speech is being prepared, and a short sound if reading can't start.",
             checked = soundCues,
             onChange = c.settings::setSoundCues,
         )

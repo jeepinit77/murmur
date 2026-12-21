@@ -21,6 +21,7 @@ import app.murmur.playback.PlaybackLog
 import app.murmur.playback.PlaybackFocus
 import app.murmur.playback.Reader
 import app.murmur.playback.SoundCues
+import app.murmur.playback.WorkingSounds
 import app.murmur.settings.Settings
 import app.murmur.voice.SherpaVoiceSource
 import app.murmur.voice.Synthesizer
@@ -121,8 +122,10 @@ class AppContainer(context: Context) {
     val reader = Reader(PlaybackFocus(context), appScope, voices, settings, library)
     /** Table summaries postponed because Gemini Nano only runs while Murmur is on screen. */
     val pendingTables by lazy { PendingTableSummaries(library, settings, tableAi, reader, appScope) }
-    /** Loading and error sounds, driven by the reader's state. */
+    /** Error and alert sounds. */
     val cues = SoundCues(reader, settings, appScope).also { it.start() }
+    /** Looping sounds while a document loads or speech is being prepared. */
+    val workingSounds = WorkingSounds(context, reader, settings, appScope).also { it.start() }
     /** Notifications from other apps waiting to be read; kept in memory only. */
     val notificationInbox = NotificationInbox(context, settings, voices, reader, cues, appScope)
     /** Set when the app is opened from the playback notification; the player opens expanded and clears it. */
