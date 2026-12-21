@@ -172,7 +172,9 @@ class WorkingSounds(
 
         fun start(): Boolean {
             val attributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                // Media usage so the media volume controls it, like the speech that follows. No audio
+                // focus is requested, so it doesn't take over media controls or pause other apps.
+                .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
             val audio = context.getSystemService(AudioManager::class.java)
