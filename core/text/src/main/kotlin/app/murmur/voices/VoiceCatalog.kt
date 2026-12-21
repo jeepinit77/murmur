@@ -99,3 +99,23 @@ data class VoiceFiles(
         }
     }
 }
+
+/** Puts a newly unpacked voice in place without losing the one already installed. */
+object VoicePackInstall {
+    /**
+     * Replaces [dest] with [staged], which must already hold a complete voice. The installed
+     * voice is moved aside first and put back if the new one can't be moved in, so a failure
+     * never leaves no voice. Folders ending in ".tmp" are ignored when voices are listed.
+     */
+    fun replace(staged: File, dest: File) {
+        if (VoiceFiles.discover(staged) == null) throw java.io.IOException("The download isn't a usable voice")
+        val previous = File(dest.parentFile, "${dest.name}.previous-${System.nanoTime()}.tmp")
+        val hadPrevious = dest.exists()
+        if (hadPrevious && !dest.renameTo(previous)) throw java.io.IOException("Could not move voice into place")
+        if (!staged.renameTo(dest)) {
+            if (hadPrevious) previous.renameTo(dest)
+            throw java.io.IOException("Could not move voice into place")
+        }
+        if (hadPrevious) previous.deleteRecursively()
+    }
+}

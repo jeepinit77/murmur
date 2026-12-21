@@ -10,6 +10,8 @@ import androidx.work.workDataOf
 import app.murmur.MurmurApp
 import app.murmur.R
 import app.murmur.container
+import app.murmur.voices.VoiceFiles
+import app.murmur.voices.VoicePackInstall
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -25,8 +27,9 @@ import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
 /**
- * Downloads a voice pack archive (resumable), verifies it if a checksum is known,
- * and extracts it into filesDir/voices/<id>.
+ * Downloads a voice pack archive (resumable), verifies it against the catalog's SHA-256,
+ * extracts it, checks it's a complete voice, and only then replaces filesDir/voices/<id>.
+ * A failure at any step leaves an installed voice as it was.
  */
 class VoiceDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
@@ -52,8 +55,11 @@ class VoiceDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
                 report("Verifying", null, pack.name)
                 val actual = sha256(archive)
                 if (!actual.equals(expected, ignoreCase = true)) {
+                    // A damaged or resumed-from-the-wrong-place download: start over from nothing.
                     archive.delete()
-                    return@withContext fail("Checksum mismatch; please retry")
+                    if (runAttemptCount < MAX_RETRIES) return@withContext Result.retry()
+                    // Still different: the file on the server isn't the one this version expects.
+                    return@withContext fail("The download doesn't match the expected voice file. Try again later, or update Murmur.")
                 }
             }
             report("Unpacking", null, pack.name)
@@ -66,15 +72,18 @@ class VoiceDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
                 tmp.deleteRecursively()
                 throw e
             }
-            val dest = c.packs.dirFor(id)
-            dest.deleteRecursively()
-            if (!tmp.renameTo(dest)) throw IOException("Could not move voice into place")
+            // Checked before anything is replaced, so a bad download never removes a working voice.
+            if (VoiceFiles.discover(tmp) == null) {
+                archive.delete()
+                tmp.deleteRecursively()
+                return@withContext fail("The download isn't a usable voice")
+            }
+            VoicePackInstall.replace(tmp, c.packs.dirFor(id))
             archive.delete()
             withContext(Dispatchers.Main) { c.packs.refresh() }
-            if (c.packs.filesFor(id) == null) return@withContext fail("Archive did not contain a usable model")
             Result.success()
         } catch (e: IOException) {
-            if (runAttemptCount < 3) return@withContext Result.retry()
+            if (runAttemptCount < MAX_RETRIES) return@withContext Result.retry()
             // Giving up: don't leave hundreds of MB of partial files behind.
             archive.delete()
             tmp.deleteRecursively()
@@ -190,5 +199,6 @@ class VoiceDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         const val KEY_ERROR = "error"
         private const val NOTIFICATION_ID = 100_000
         private const val DEFAULT_BUFFER = 64 * 1024
+        private const val MAX_RETRIES = 3
     }
 }

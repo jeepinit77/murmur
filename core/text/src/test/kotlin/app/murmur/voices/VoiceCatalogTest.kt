@@ -23,6 +23,8 @@ class VoiceCatalogTest {
         catalog.voices.forEach { v ->
             assertTrue(v.url.startsWith("https://"))
             assertTrue(v.url.endsWith(".tar.bz2"))
+            // Every download is checked against a known digest before it's unpacked.
+            assertTrue("${v.id} has no SHA-256", v.sha256?.matches(Regex("[0-9a-f]{64}")) == true)
             assertTrue(v.defaultSpeaker == 0 || v.speakers.isEmpty() || v.defaultSpeaker < v.speakers.size)
             assertTrue("${v.id} has unknown quality '${v.quality}'", v.qualityRank > 0)
             val genders = listOfNotNull(v.gender) + v.speakers.mapNotNull { it.gender }
@@ -46,6 +48,27 @@ class VoiceCatalogTest {
         assertNotNull(f.espeakData)
         assertNull(f.voicesBin)
         assertEquals(1, f.lexicons.size)
+    }
+
+    private fun voice(dir: File, marker: String) = dir.apply {
+        mkdirs()
+        File(this, "model.onnx").writeText(marker)
+        File(this, "tokens.txt").writeText("x")
+    }
+
+    @Test fun replacingAVoiceSwapsInTheNewOne() {
+        val dest = voice(File(tmp.root, "voices/v"), "old")
+        VoicePackInstall.replace(voice(File(tmp.root, "voices/v.tmp"), "new"), dest)
+        assertEquals("new", File(dest, "model.onnx").readText())
+        // Nothing is left beside it.
+        assertEquals(listOf("v"), File(tmp.root, "voices").list()!!.toList())
+    }
+
+    @Test fun anIncompleteDownloadNeverReplacesTheInstalledVoice() {
+        val dest = voice(File(tmp.root, "voices/v"), "old")
+        val broken = File(tmp.root, "voices/v.tmp").apply { mkdirs(); File(this, "model.onnx").writeText("new") }
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { VoicePackInstall.replace(broken, dest) }
+        assertEquals("old", File(dest, "model.onnx").readText())
     }
 
     @Test fun pcmConversion() {
