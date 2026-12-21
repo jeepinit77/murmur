@@ -2,6 +2,7 @@ package app.murmur.notifications
 
 import android.app.NotificationManager
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -31,7 +32,12 @@ class AutoPlayPolicy(private val context: Context, private val settings: Setting
     private fun doNotDisturb(): Boolean =
         context.getSystemService(NotificationManager::class.java).currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
 
-    /** Headphones, a Bluetooth device (including car audio) or a hearing aid is connected. */
+    /**
+     * Speech would go to headphones, a Bluetooth device (including car audio) or a hearing aid.
+     * From Android 13 this is where media audio is routed now, so a speaker that would play
+     * alongside, or a connected but unused headset, doesn't count. Earlier versions can only say
+     * whether such a device is connected.
+     */
     private fun privateAudio(): Boolean {
         val audio = context.getSystemService(AudioManager::class.java)
         val types = mutableSetOf(
@@ -45,6 +51,14 @@ class AutoPlayPolicy(private val context: Context, private val settings: Setting
         if (Build.VERSION.SDK_INT >= 31) {
             types += AudioDeviceInfo.TYPE_BLE_HEADSET
             types += AudioDeviceInfo.TYPE_BLE_SPEAKER
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            val media = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            val route = audio.getAudioDevicesForAttributes(media)
+            return route.isNotEmpty() && route.all { it.type in types }
         }
         return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in types }
     }

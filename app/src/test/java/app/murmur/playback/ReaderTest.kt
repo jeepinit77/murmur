@@ -266,7 +266,7 @@ class ReaderTest {
     }
 
     @Test fun notificationReturnsToArticleWithoutAnotherFocusRequest() = checkPlayback {
-        assertTrue(reader.interject("notif:1", article("Message.")))
+        assertTrue(reader.interject(Interjection("1", { "notif:1" to article("Message.") })))
         runCurrent()
         finished.send(Unit)
         runCurrent()
@@ -274,5 +274,78 @@ class ReaderTest {
         assertTrue(state.isPlaying)
         assertEquals(3, spoken.size)
         assertEquals(1, requests.size)
+    }
+
+    /** A notification whose permission and text can change while it waits, like the inbox's. */
+    private inner class Message(val key: String, var text: String, val automatic: Boolean = false) {
+        var allowed = true
+        var started = 0
+        var loads = 0
+        fun item() = Interjection(key, { loads++; if (allowed) "notif:$key" to article(text) else null }, { started++ }, automatic)
+    }
+
+    @Test fun notificationNotAllowedWhenItWouldStartIsNotRead() = checkPlayback {
+        val message = Message("1", "Message.")
+        // Allowed when offered, then headphones are removed while it's prepared.
+        val item = Interjection("1", { message.loads++; if (message.loads == 1) "notif:1" to article("Message.") else null }, { message.started++ })
+        assertFalse(reader.interject(item))
+        runCurrent()
+        assertEquals(0, message.started)
+        assertEquals("a", state.docId)
+        assertTrue(state.isPlaying)
+        assertFalse(spoken.contains("Message."))
+    }
+
+    @Test fun waitingNotificationIsCheckedAgainBeforeItIsRead() = checkPlayback {
+        val first = Message("1", "First.")
+        val second = Message("2", "Second.", automatic = true)
+        assertTrue(reader.interject(first.item()))
+        runCurrent()
+        assertTrue(reader.interject(second.item()))
+        assertEquals(1, first.started)
+        assertEquals(0, second.started) // Queued, not yet read: it stays in the inbox.
+        second.allowed = false // Its rule no longer allows it by the time the first one ends.
+        finished.send(Unit)
+        runCurrent()
+        assertEquals(1, second.loads) // Checked when its turn came, then skipped.
+        assertEquals(0, second.started)
+        assertFalse(spoken.contains("Second."))
+        assertEquals("a", state.docId)
+        assertTrue(state.isPlaying)
+    }
+
+    @Test fun waitingNotificationReadsItsLatestTextOnce() = checkPlayback {
+        val first = Message("1", "First.")
+        val second = Message("2", "Second.", automatic = true)
+        assertTrue(reader.interject(first.item()))
+        runCurrent()
+        assertTrue(reader.interject(second.item()))
+        second.text = "Second. Third."
+        assertTrue(reader.interject(second.item())) // The batch is offered again with a newer message.
+        finished.send(Unit)
+        reader.state.first { it.docId == "notif:2" } // Prepared off the main thread.
+        runCurrent()
+        assertEquals(1, second.started)
+        finished.send(Unit)
+        runCurrent()
+        finished.send(Unit)
+        reader.state.first { it.docId == "a" }
+        runCurrent()
+        assertEquals(1, spoken.count { it == "Second." })
+        assertTrue(spoken.contains("Third."))
+    }
+
+    @Test fun pressingPlayReplacesAWaitingAutomaticRequest() = checkPlayback {
+        val first = Message("1", "First.")
+        val automatic = Message("2", "Second.", automatic = true).apply { allowed = false }
+        val manual = Message("2", "Second.")
+        assertTrue(reader.interject(first.item()))
+        runCurrent()
+        assertTrue(reader.interject(automatic.item()))
+        assertTrue(reader.interject(manual.item()))
+        finished.send(Unit)
+        reader.state.first { it.docId == "notif:2" }
+        assertEquals(1, manual.started)
+        assertEquals(0, automatic.loads)
     }
 }

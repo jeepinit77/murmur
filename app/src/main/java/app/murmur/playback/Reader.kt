@@ -62,6 +62,19 @@ data class ReaderState(
 }
 
 /** The loaded document and its segmentation, for the reader UI. */
+/**
+ * A notification to read. [load] gives its current text with a document id the library never
+ * stores, or null when it may no longer be read (dismissed, or no longer allowed to play
+ * automatically). [onStart] runs once reading it has begun. [key] identifies the batch.
+ */
+class Interjection(
+    val key: String,
+    val load: () -> Pair<String, Document>?,
+    val onStart: () -> Unit = {},
+    /** Read without Play being pressed. A manual request for the same batch replaces it. */
+    val automatic: Boolean = false,
+)
+
 class ReaderContent(val docId: String, val document: Document, val segments: List<Segment>) {
     /** Cumulative character count before each segment; used as a pseudo time axis. */
     val charOffsets: IntArray = IntArray(segments.size + 1).also { o ->
@@ -103,7 +116,7 @@ class Reader(
     // A later transport command supersedes any suspended load, import or preview.
     private var commandId = 0L
     /** Notifications waiting to be read after the one being read now. */
-    private val interjections = ArrayDeque<ReaderContent>()
+    private val interjections = ArrayDeque<Interjection>()
     /** Where to go back to after reading notifications. */
     private var resumeAfter: Resume? = null
     private data class Resume(val content: ReaderContent, val index: Int, val play: Boolean)
@@ -218,25 +231,54 @@ class Reader(
         return open(docId, doc, autoplay = autoplay, command = command)
     }
 
-    /** Retain the interrupted article in memory so returning to it needs no asynchronous reload. */
-    suspend fun interject(docId: String, document: Document): Boolean {
-        require(isEphemeral(docId))
+    /**
+     * Reads a notification now, or after the one being read. Returns false if it can't be read
+     * now; it is then left for the caller (in the inbox, for manual Play). Its text is loaded,
+     * and its permission checked, again right before it starts, since conditions can change
+     * while it waits. Retains the interrupted article in memory so returning to it needs no
+     * asynchronous reload.
+     */
+    suspend fun interject(item: Interjection): Boolean {
         val command = commandId
+        if (isWaiting()) return false
+        if (readingInterjection()) return queue(item)
+        val (docId, document) = item.load() ?: return false
+        require(isEphemeral(docId))
         val message = prepare(docId, document)
-        if (command != commandId || _state.value.docId == PREPARING_ID || _state.value.interruptedAt != null) return false
+        if (command != commandId || isWaiting()) return false
+        // Another message started while this one was prepared: read it after that one.
+        if (readingInterjection()) return queue(item)
+        // Permission may have changed while the text was prepared (headphones removed, for example).
+        if (item.load() == null) return false
         val cur = _content.value
         val s = _state.value
-        if (cur != null && isEphemeral(cur.docId) && s.playWhenReady) {
-            interjections.addLast(message)
-            return true
-        }
         if (cur != null && !isEphemeral(cur.docId)) {
             resumeAfter = Resume(cur, s.currentIndex, s.playWhenReady && !s.ended)
         }
         select(message, 0, autoplay = true)
-        if (_state.value.playWhenReady) return true
+        if (_state.value.playWhenReady) {
+            item.onStart()
+            return true
+        }
         returnToArticle()
         return false
+    }
+
+    private fun isWaiting() = _state.value.docId == PREPARING_ID || _state.value.interruptedAt != null
+
+    private fun readingInterjection(): Boolean {
+        val cur = _content.value ?: return false
+        return isEphemeral(cur.docId) && _state.value.playWhenReady
+    }
+
+    /** The same notification offered again (a newer message, Play pressed twice) keeps its place. */
+    private fun queue(item: Interjection): Boolean {
+        val i = interjections.indexOfFirst { it.key == item.key }
+        when {
+            i < 0 -> interjections.addLast(item)
+            interjections[i].automatic && !item.automatic -> interjections[i] = item
+        }
+        return true
     }
 
     fun removeFromQueue(docId: String) {
@@ -576,8 +618,18 @@ class Reader(
 
     private suspend fun onEnded(content: ReaderContent) {
         if (isEphemeral(content.docId)) {
-            val next = interjections.removeFirstOrNull()
-            if (next == null) returnToArticle() else select(next, 0, autoplay = true)
+            // Each waiting notification is checked again now; one that may no longer be read is
+            // skipped and stays in the inbox for manual Play.
+            while (true) {
+                val next = interjections.removeFirstOrNull() ?: break
+                val (docId, document) = next.load() ?: continue
+                val message = prepare(docId, document)
+                if (next.load() == null) continue
+                select(message, 0, autoplay = true)
+                if (_state.value.playWhenReady) next.onStart()
+                return
+            }
+            returnToArticle()
             return
         }
         library.setFinished(content.docId, true)

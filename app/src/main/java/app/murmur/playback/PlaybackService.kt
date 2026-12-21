@@ -132,18 +132,17 @@ class PlaybackService : MediaSessionService() {
                 val c = container
                 // Checked before taking the message, so without a voice it stays to be played later.
                 val batchId = intent.getIntExtra(EXTRA_BATCH, -1)
-                val item = if (c.voices.hasAnyInstalled()) c.notificationInbox.peek(batchId) else null
+                val automatic = intent.getBooleanExtra(EXTRA_AUTOMATIC, false)
                 when {
                     !c.voices.hasAnyInstalled() -> {
                         toast(getString(R.string.need_voice))
                         stopIfIdle()
                     }
-                    item == null -> stopIfIdle()
+                    c.notificationInbox.peek(batchId) == null -> stopIfIdle()
                     else -> scope.launch {
                         // Taken from the inbox only once reading starts, so a message that can't be
-                        // read now (during a call, for example) keeps its notification.
-                        if (c.reader.interject(item.first, item.second)) c.notificationInbox.dismiss(batchId)
-                        else stopIfIdle()
+                        // read now (during a call, or no longer allowed automatically) keeps its notification.
+                        if (!c.reader.interject(c.notificationInbox.interjection(batchId, automatic))) stopIfIdle()
                     }
                 }
             }
@@ -278,6 +277,8 @@ class PlaybackService : MediaSessionService() {
         /** Reads a notification batch from the notification inbox. */
         const val ACTION_SPEAK_NOTIFICATION = "app.murmur.action.SPEAK_NOTIFICATION"
         private const val EXTRA_BATCH = "batch"
+        /** Read without Play being pressed, so the app's automatic-reading rule applies when it starts. */
+        private const val EXTRA_AUTOMATIC = "automatic"
         const val ACTION_OPEN_PLAYER = "app.murmur.action.OPEN_PLAYER"
         /** Same id Media3's DefaultMediaNotificationProvider uses, so its notification replaces ours. */
         private const val NOTIFICATION_ID = 1001
@@ -290,8 +291,8 @@ class PlaybackService : MediaSessionService() {
         fun speechPlayer(context: Context): SpeechPlayer =
             sharedPlayer ?: SpeechPlayer(context.container.reader, context.container.settings, context.container.appScope).also { sharedPlayer = it }
 
-        fun speakNotification(context: Context, batchId: Int) {
-            ContextCompat.startForegroundService(context, speakNotificationIntent(context, batchId))
+        fun speakNotification(context: Context, batchId: Int, automatic: Boolean = false) {
+            ContextCompat.startForegroundService(context, speakNotificationIntent(context, batchId).putExtra(EXTRA_AUTOMATIC, automatic))
         }
 
         fun speakNotificationIntent(context: Context, batchId: Int): Intent =

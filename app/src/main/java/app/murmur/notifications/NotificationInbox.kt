@@ -2,6 +2,7 @@ package app.murmur.notifications
 
 import android.content.Context
 import android.util.Log
+import app.murmur.playback.Interjection
 import app.murmur.playback.PlaybackService
 import app.murmur.playback.Reader
 import app.murmur.playback.SoundCues
@@ -57,6 +58,23 @@ class NotificationInbox(
     }
 
     /**
+     * A batch for the reader. It is checked again when it starts: it must still be in the inbox
+     * and, when [automatic], still allowed by its app's rule (headphones, Do Not Disturb, screen).
+     * It leaves the inbox once reading starts; one that can't be read stays for manual Play.
+     */
+    fun interjection(id: Int, automatic: Boolean) = Interjection(
+        key = "batch:$id",
+        load = { if (mayRead(id, automatic)) peek(id) else null },
+        onStart = { dismiss(id) },
+        automatic = automatic,
+    )
+
+    private fun mayRead(id: Int, automatic: Boolean): Boolean {
+        val batch = batcher.get(id) ?: return false
+        return !automatic || policy.allows(batch.packageName)
+    }
+
+    /**
      * What to read for a batch, with a document id the library never stores. The batch stays in
      * the inbox until [dismiss], once reading has started.
      */
@@ -87,13 +105,12 @@ class NotificationInbox(
 
     private fun autoPlay(id: Int) {
         try {
-            PlaybackService.speakNotification(context, id)
+            PlaybackService.speakNotification(context, id, automatic = true)
         } catch (e: Exception) {
             // Android may not allow starting a foreground service from the background. The process
             // is already running for the notification listener, so read it here instead.
             Log.w(TAG, "Couldn't start the playback service; reading in place", e)
-            val (docId, doc) = peek(id) ?: return
-            scope.launch { if (reader.interject(docId, doc)) dismiss(id) }
+            scope.launch { reader.interject(interjection(id, automatic = true)) }
         }
     }
 
