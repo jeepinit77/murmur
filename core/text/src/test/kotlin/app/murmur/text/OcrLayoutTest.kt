@@ -175,4 +175,46 @@ class OcrLayoutTest {
             read(lines),
         )
     }
+
+    /** A book cover read by recognition: a small italic tagline just above the author in spaced capitals. */
+    private fun cover() = listOf(
+        OcrLine("THE", 760, 60, 940, 160, 0),
+        OcrLine("SESSIỌN", 300, 180, 1400, 360, 0),
+        OcrLine("A Romantic Comedy", 560, 380, 1140, 430, 1),
+        OcrLine("After all, it was supposed to be just a massage.", 300, 1400, 1300, 1440, 2),
+        OcrLine("CRAIG PETERMAN", 280, 1470, 1320, 1520, 2),
+    )
+
+    @Test fun coverLinesInADifferentStyleStayApart() {
+        val paragraphs = read(cover())
+        assertEquals("After all, it was supposed to be just a massage.", paragraphs[paragraphs.size - 2])
+        assertEquals("CRAIG PETERMAN", paragraphs.last())
+    }
+
+    @Test fun strayMarksUnderLettersAreRemoved() {
+        assertEquals("THE SESSION", OcrLayout.withoutStrayMarks("THE SESSIỌN"))
+        assertEquals("a garçon", OcrLayout.withoutStrayMarks("a garçon"))
+        // Real marks stay where the line has other accented letters.
+        assertEquals("Tiếng Việt có dấu chấm dưới: ạ", OcrLayout.withoutStrayMarks("Tiếng Việt có dấu chấm dưới: ạ"))
+    }
+
+    @Test fun recognizedCoverEndsBeforeTheTitlePage() {
+        val titlePage = "\nADVANCE READER EDITION\n\nTHE SESSION\n\nA romantic comedy in twenty-one chapters\n\nCRAIG PETERMAN\n\n2026\n\n1\n"
+        val note = "A note to the reader\nThe Session © 2026 Craig Peterman.\n\nAdvance reader edition • For private feedback, not for public\ndistribution.\n"
+        // Pages of ordinary prose, so line lengths and page counts are like a real book's.
+        val prose = "It began on an otherwise uneventful evening, as these things often do.\n" +
+            "Martin had been searching for a new massage therapist. Someone who\nunderstood anatomy, knew how to work stubborn muscles, and was\n" +
+            "experienced in reflexology, which turned out to matter more than expected.\n"
+        val paragraphs = PdfTextCleaner.clean("t", listOf(OcrLayout.text(cover()), titlePage, note) + List(4) { prose })
+            .chapters.flatMap { it.paragraphs }.takeWhile { !it.startsWith("It began") }
+        assertEquals(
+            listOf(
+                "THE", "SESSION", "A Romantic Comedy", "After all, it was supposed to be just a massage.", "CRAIG PETERMAN",
+                "ADVANCE READER EDITION", "THE SESSION", "A romantic comedy in twenty-one chapters", "CRAIG PETERMAN", "2026",
+                "A note to the reader", "The Session © 2026 Craig Peterman.",
+                "Advance reader edition • For private feedback, not for public distribution.",
+            ),
+            paragraphs,
+        )
+    }
 }

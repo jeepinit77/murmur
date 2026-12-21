@@ -41,6 +41,9 @@ object PdfTextCleaner {
         var chapterNumber: Int? = null
         val paragraphs = mutableListOf<String>()
         val current = StringBuilder()
+        // The last line added to [current]: a line that ends early marks the end of a paragraph or
+        // heading, however long the paragraph is.
+        var lastLine = ""
         fun flush() {
             val p = current.toString().replace(SOFT_HYPHEN.toString(), "").trim()
             if (p.any { it.isLetterOrDigit() }) paragraphs += p
@@ -91,7 +94,7 @@ object PdfTextCleaner {
                 if (line.isEmpty()) {
                     // A gap detected inside a page can also follow an unpunctuated heading.
                     if (SENTENCE_END.containsMatchIn(current) ||
-                        current.length < typical * 0.7 && !current.endsInHyphen()
+                        lastLine.length < typical * 0.7 && !current.endsInHyphen()
                     ) flush()
                     continue
                 }
@@ -116,10 +119,14 @@ object PdfTextCleaner {
                     current.append(' ')
                 }
                 current.append(line)
+                lastLine = line
                 if (line.length < typical * 0.7 && SENTENCE_END.containsMatchIn(line)) flush()
             }
-            // A page turn alone mustn't interrupt a sentence.
-            if (SENTENCE_END.containsMatchIn(current) || current.all { it.isDigit() }) flush()
+            // A page turn alone mustn't interrupt a sentence, but a page whose last line ends early
+            // (a cover, a title page, the end of a paragraph) ends what's on it.
+            if (SENTENCE_END.containsMatchIn(current) || current.all { it.isDigit() } ||
+                lastLine.length < typical * 0.7 && !current.endsInHyphen()
+            ) flush()
         }
         flush()
         if (paragraphs.isNotEmpty() || chapters.isEmpty()) chapters += Chapter(heading, paragraphs)

@@ -5,6 +5,7 @@ import app.murmur.web.TableMode
 import app.murmur.web.TableReader
 import app.murmur.web.TableSummarizer
 import org.jsoup.nodes.Element
+import java.text.Normalizer
 import java.util.IdentityHashMap
 
 /** One line of recognized text, where it sits on the page in pixels, and which block it came in. */
@@ -27,6 +28,10 @@ object OcrLayout {
     private val HYPHEN_END = Regex("""\p{L}[-‐\u00AD]$""")
     /** Line endings that carry on into the next line. */
     private val RUNS_ON = Regex("""(?:[,;‐\u00AD-]|\b(?:and|or|but|the|a|an|of|to|in|with|for)\b)$""", RegexOption.IGNORE_CASE)
+    /** Dot, diaeresis, ring, line and similar marks below a letter; not cedilla, ogonek or comma below, which are common. */
+    private val STRAY_MARK = Regex("[\u0323\u0324\u0325\u0329-\u0333]")
+    /** Letters this many times wider for their height are a different style (spaced capitals, condensed type). */
+    private const val STYLE_CHANGE = 1.8
     /** Taller text by this factor is a different size (a heading, a caption). */
     private const val SIZE_CHANGE = 1.3
     /** Space beyond the usual gap, in line heights, that separates paragraphs. */
@@ -42,7 +47,8 @@ object OcrLayout {
      * screenshot of a table, is read even when tables are skipped or only announced, since
      * nothing else would be left to read.
      */
-    fun text(lines: List<OcrLine>, mode: TableMode = TableMode.READ, summarizer: TableSummarizer = TableReader): String {
+    fun text(recognized: List<OcrLine>, mode: TableMode = TableMode.READ, summarizer: TableSummarizer = TableReader): String {
+        val lines = recognized.map { it.copy(text = withoutStrayMarks(it.text)) }
         val tables = tables(rows(lines.filter { it.text.isNotBlank() }))
         val tableChars = tables.sumOf { t -> t.lines.sumOf { it.text.length } }
         val minor = tableChars * 2 < lines.sumOf { it.text.length }
@@ -120,6 +126,12 @@ object OcrLayout {
         val h = maxOf(1, minOf(a.height, b.height)).toDouble()
         // A heading in larger text, or small print after it.
         if (maxOf(a.height, b.height) > h * SIZE_CHANGE) return true
+        // A change of style at a similar height: widely spaced capitals under a small italic line,
+        // as on a cover or title page.
+        val widthA = a.charWidth() / a.height.coerceAtLeast(1)
+        val widthB = b.charWidth() / b.height.coerceAtLeast(1)
+        val measurable = textA.length >= 6 && b.text.trim().length >= 6
+        if (measurable && maxOf(widthA, widthB) > minOf(widthA, widthB) * STYLE_CHANGE) return true
         if ((b.top - a.bottom) / h > typicalGap + EXTRA_GAP) return true
         if (!startsItem(b)) return false
         // An indented first line, under a line at the margin.
@@ -129,6 +141,21 @@ object OcrLayout {
         val charWidth = (b.right - b.left).toDouble() / textB.length.coerceAtLeast(1)
         val word = textB.substringBefore(' ').length
         return a.right + (word + 1) * charWidth < right - h * 0.3
+    }
+
+    private fun OcrLine.charWidth() = (right - left).toDouble() / text.trim().length.coerceAtLeast(1)
+
+    /**
+     * Marks below letters in otherwise plain English text, such as the dot under the O that
+     * recognition reads into decorative lettering ("SESSIỌN"). Lines with other accented letters
+     * keep them, since there the marks are probably real (Vietnamese, Yoruba).
+     */
+    fun withoutStrayMarks(text: String): String {
+        val decomposed = Normalizer.normalize(text, Normalizer.Form.NFD)
+        if (!STRAY_MARK.containsMatchIn(decomposed)) return text
+        val rest = STRAY_MARK.replace(decomposed, "")
+        if (rest.any { it.code > 0x7F && (it.isLetter() || Character.getType(it) == Character.NON_SPACING_MARK.toInt()) }) return text
+        return Normalizer.normalize(rest, Normalizer.Form.NFC)
     }
 
     /** A line that can begin a new paragraph or item: a capital, a number, a bullet or a quote. */
