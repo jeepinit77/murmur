@@ -118,7 +118,7 @@ class Imports(
     }
 
     /**
-     * Rebuilds a saved PDF or fetches a web article again, keeping its place in the library
+     * Rebuilds a saved PDF or image or fetches a web article again, keeping its place in the library
      * and the listening position. Returns the new segment index to continue from.
      */
     suspend fun reload(id: String, onStage: (String) -> Unit = {}): Pair<Outcome, Int> {
@@ -126,9 +126,11 @@ class Imports(
         val old = library.load(id)
         val webResult = if (meta.isWeb) webImport(meta.source, settings.extractOptions(), meta.title, onStage) else null
         val imported = webResult?.imported ?: run {
-            val file = withContext(Dispatchers.IO) { meta.takeIf { it.hasSavedPdf }?.let(library::originalFile) }
-                ?: throw ImportException("The original PDF is no longer on this phone")
-            Imported(importer.readSavedPdf(file, meta.source), meta.source, meta.kind)
+            val image = meta.hasSavedImage
+            val file = withContext(Dispatchers.IO) { meta.takeIf { it.hasSavedPdf || image }?.let(library::originalFile) }
+                ?: throw ImportException(if (image) "The original image is no longer on this phone" else "The original PDF is no longer on this phone")
+            val doc = if (image) importer.readSavedImage(file, meta.source) else importer.readSavedPdf(file, meta.source)
+            Imported(doc, meta.source, meta.kind)
         }
         val doc = imported.document
         val segmenter = SentenceSegmenter()

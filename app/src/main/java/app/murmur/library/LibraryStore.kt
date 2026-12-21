@@ -65,6 +65,7 @@ data class DocMeta(
 ) {
     val isWeb: Boolean get() = kind == Importer.KIND_WEB && source.startsWith("http")
     val hasSavedPdf: Boolean get() = kind == Importer.KIND_PDF && original != null
+    val hasSavedImage: Boolean get() = kind == Importer.KIND_IMAGE && original != null
 }
 
 /** A library search result. [snippet] and [count] describe matches in the text, when searched. */

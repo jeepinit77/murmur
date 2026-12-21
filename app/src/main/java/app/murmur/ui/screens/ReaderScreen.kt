@@ -620,9 +620,17 @@ private fun ReaderScreenBody(
                                     detailsId = meta.id
                                 })
                             }
-                            if (meta != null && (meta.isWeb || meta.hasSavedPdf && originalAvailable)) {
+                            if (meta != null && (meta.isWeb || (meta.hasSavedPdf || meta.hasSavedImage) && originalAvailable)) {
                                 DropdownMenuItem(
-                                    text = { Text(if (meta.hasSavedPdf) "Refresh PDF text" else "Reload") },
+                                    text = {
+                                        Text(
+                                            when {
+                                                meta.hasSavedPdf -> "Refresh PDF text"
+                                                meta.hasSavedImage -> "Refresh image text"
+                                                else -> "Reload"
+                                            },
+                                        )
+                                    },
                                     enabled = !reloading,
                                     onClick = {
                                         menuOpen = false

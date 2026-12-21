@@ -238,6 +238,16 @@ class Importer(
         return out
     }
 
+    /** Recognizes the text in a saved image again, for Refresh image text. */
+    internal suspend fun readSavedImage(file: File, name: String): Document = withContext(Dispatchers.IO) {
+        val reader = pageReader ?: throw ImportException("Reading text in images isn't available in this version of Murmur")
+        try {
+            readImage(file, name, reader)
+        } catch (e: OutOfMemoryError) {
+            throw ImportException("This image is too large to read")
+        }
+    }
+
     /** Recognizes the text in a photo or screenshot. */
     private suspend fun readImage(file: File, name: String, reader: PageReader): Document {
         val bitmap = try {
