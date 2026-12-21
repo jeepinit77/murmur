@@ -32,15 +32,12 @@ jobs:
         with:
           name: murmur-debug-apk
           path: app/build/outputs/apk/*/debug/*.apk
+          retention-days: 1
+      # Checks that the optimized release build works. Without the release key it's unsigned,
+      # so it isn't uploaded: test with the debug APK.
       - name: Build release APK
         run: ./gradlew assembleRelease
-      - name: Upload release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: murmur-release-apk
-          path: app/build/outputs/apk/*/release/*.apk
       - name: Lint
-        continue-on-error: true
         run: ./gradlew lintPlayDebug lintFossDebug
       - uses: actions/upload-artifact@v4
         if: always()
@@ -48,3 +45,4 @@ jobs:
           name: reports
           path: |
             **/build/reports/
+          retention-days: 1

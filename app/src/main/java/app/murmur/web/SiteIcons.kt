@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import app.murmur.web.PlainHttp.allowPlainHttp
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -92,7 +93,7 @@ class SiteIcons(context: Context, base: OkHttpClient, private val scope: Corouti
 
     /** A decoded, downscaled icon from [iconUrl], or null if it's missing, too big, or too small. */
     private fun download(iconUrl: String): Bitmap? = runCatching {
-        http.newCall(Request.Builder().url(iconUrl).header("Accept", "image/*").header("User-Agent", PageFetcher.USER_AGENT).build()).execute().use { response ->
+        http.newCall(Request.Builder().url(iconUrl).allowPlainHttp().header("Accept", "image/*").header("User-Agent", PageFetcher.USER_AGENT).build()).execute().use { response ->
             if (!response.isSuccessful) return null
             val body = response.body ?: return null
             if (body.contentLength() > MAX_BYTES) return null

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     Shared links are tried over https first. Some sites still only serve plain http, so allow
-    it as a fallback for reading their pages.
+    it as a fallback for reading their pages. The app's HTTP client refuses plain http for every
+    other request, and sign-in cookies are never sent over it (see web/PlainHttp.kt).
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true">

@@ -24,7 +24,7 @@ A free, open-source read-aloud app for Pixel (and other Android 10+) phones, usi
 ./gradlew :core:text:test        # pure-JVM unit tests for the text pipeline
 ```
 
-Requirements: JDK 17+ and the Android SDK (API 35). CI (`.github/workflows/ci.yml`) builds debug and release APKs of both flavors and uploads them as artifacts.
+Requirements: JDK 17+ and the Android SDK (API 36). CI (`.github/workflows/ci.yml`) runs the tests and lint and builds both flavors; the debug APKs are uploaded as artifacts. Release builds are signed only when the release key is configured (see `app/build.gradle.kts`); otherwise they're unsigned.
 
 There are two product flavors. **foss** contains only open-source code and the sherpa-onnx voices. **play** adds Google's voices through ML Kit, which is a proprietary library.
 

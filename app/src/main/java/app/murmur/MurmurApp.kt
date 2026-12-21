@@ -99,6 +99,8 @@ class AppContainer(context: Context) {
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
+        // Only page reading may use plain http; see PlainHttp.
+        .addNetworkInterceptor(app.murmur.web.PlainHttp.httpsOnly)
         .build()
     val settings = Settings(context)
     /** Downloadable sherpa-onnx voice packs (Kokoro, Piper). */

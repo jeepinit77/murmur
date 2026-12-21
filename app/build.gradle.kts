@@ -34,13 +34,27 @@ android {
         }
     }
 
+    // Release builds are signed only with the release key, never the debug key. Give its details
+    // as Gradle properties (~/.gradle/gradle.properties) or environment variables:
+    // MURMUR_KEYSTORE_FILE, MURMUR_KEYSTORE_PASSWORD, MURMUR_KEY_ALIAS, MURMUR_KEY_PASSWORD.
+    // Without them the release APK is built unsigned (CI builds it only to check that it builds).
+    fun secret(name: String): String? =
+        (providers.gradleProperty(name).orNull ?: providers.environmentVariable(name).orNull)?.takeIf { it.isNotBlank() }
+    val releaseKey = secret("MURMUR_KEYSTORE_FILE")?.let { path ->
+        signingConfigs.create("release") {
+            storeFile = file(path)
+            storePassword = secret("MURMUR_KEYSTORE_PASSWORD")
+            keyAlias = secret("MURMUR_KEY_ALIAS")
+            keyPassword = secret("MURMUR_KEY_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Sign with the debug key so CI release APKs install; replace for store distribution.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = releaseKey
         }
     }
     compileOptions {
@@ -56,8 +70,12 @@ android {
         // Extracting native libs keeps the ONNX runtime mmap-friendly and the APK diff small.
         jniLibs.useLegacyPackaging = true
     }
+    // Lint errors fail the build.
     lint {
-        abortOnError = false
+        abortOnError = true
+        // Reports every produceState here even though each one assigns value (checked by hand
+        // December 2026); the detector doesn't follow assignments inside withContext or loops.
+        disable += "ProduceStateDoesNotAssignValue"
     }
 }
 

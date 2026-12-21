@@ -10,6 +10,7 @@ import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import app.murmur.web.PlainHttp.allowPlainHttp
 import okhttp3.Response
 import okio.Buffer
 import org.jsoup.Jsoup
@@ -73,6 +74,7 @@ class PageFetcher(base: OkHttpClient) {
     private suspend fun fetchOnce(url: String, accept: String): FetchedPage {
         val request = try {
             Request.Builder().url(url)
+                .allowPlainHttp() // Some sites only serve http.
                 .header("User-Agent", USER_AGENT)
                 .header("Accept", accept)
                 .header("Accept-Language", "${Locale.getDefault().toLanguageTag()},en;q=0.8")
@@ -154,12 +156,16 @@ private suspend fun <T> Call.await(block: (Response) -> T): T = suspendCancellab
 private class WebViewCookieJar : CookieJar {
     private val manager: CookieManager? by lazy { runCatching { CookieManager.getInstance() }.getOrNull() }
 
+    // Sign-in cookies are only sent and accepted over https, so a plain http page, or a redirect
+    // to one, can't expose or replace them.
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        if (!url.isHttps) return emptyList()
         val header = manager?.getCookie(url.toString()) ?: return emptyList()
         return header.split(';').mapNotNull { Cookie.parse(url, it.trim()) }
     }
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        if (!url.isHttps) return
         val m = manager ?: return
         cookies.forEach { m.setCookie(url.toString(), it.toString()) }
     }
