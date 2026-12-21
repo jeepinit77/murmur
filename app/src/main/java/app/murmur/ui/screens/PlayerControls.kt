@@ -109,6 +109,13 @@ import app.murmur.playback.ReaderState
 import app.murmur.playback.timeLeft
 import app.murmur.ui.library.DocIcon
 import kotlin.math.roundToInt
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ModalBottomSheet
+import app.murmur.settings.Settings
 
 private val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 
@@ -538,20 +545,95 @@ private fun OptionButton(
 @Composable
 private fun SpeedButton(state: ReaderState, reader: Reader, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
-    Box(modifier) {
-        OptionButton(
-            Icons.Default.Speed,
-            formatSpeed(state.speed),
-            onClick = { open = true },
-            modifier = Modifier.fillMaxWidth(),
-            active = state.speed != 1f,
-        )
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            SPEEDS.forEach { s ->
-                DropdownMenuItem(text = { Text(formatSpeed(s)) }, onClick = {
-                    reader.setSpeed(s)
-                    open = false
-                })
+    OptionButton(
+        Icons.Default.Speed,
+        formatSpeed(state.speed),
+        onClick = { open = true },
+        modifier = modifier,
+        active = state.speed != 1f,
+    )
+    if (open) SpeedSheet(state.speed, reader::setSpeed, onDismiss = { open = false })
+}
+
+/** The minus and plus buttons change the speed by this much. */
+private const val SPEED_STEP = 0.05f
+
+/**
+ * Playback speed as a full-width slider that moves freely, kept to hundredths. The buttons on either
+ * side step by 0.05× and the chips jump to a preset. The speed is applied when the drag ends, since
+ * each change restarts speech.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun SpeedSheet(speed: Float, onSpeed: (Float) -> Unit, onDismiss: () -> Unit) {
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val shown = dragging ?: speed
+    val range = Settings.MIN_SPEED..Settings.MAX_SPEED
+    // To the next multiple of 0.05× in that direction, so 1.37× goes to 1.4× or 1.35×.
+    fun step(by: Float) {
+        val at = speed / SPEED_STEP
+        val n = if (by > 0) kotlin.math.floor(at + 0.01f) + 1 else kotlin.math.ceil(at - 0.01f) - 1
+        val next = ((n * SPEED_STEP * 100).roundToInt() / 100f).coerceIn(range)
+        if (next != speed) onSpeed(next)
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+            Text(
+                "Playback speed",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            )
+            Text(
+                formatSpeed(shown),
+                style = MaterialTheme.typography.displaySmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { step(-SPEED_STEP) }, enabled = speed > range.start) {
+                    Icon(Icons.Default.Remove, "Slower")
+                }
+                val interaction = remember { MutableInteractionSource() }
+                Slider(
+                    value = shown,
+                    onValueChange = { dragging = (it * 100).roundToInt() / 100f },
+                    onValueChangeFinished = {
+                        dragging?.let { if (it != speed) onSpeed(it) }
+                        dragging = null
+                    },
+                    valueRange = range,
+                    interactionSource = interaction,
+                    thumb = { SliderDefaults.Thumb(interaction, thumbSize = DpSize(4.dp, 32.dp)) },
+                    track = { sliderState ->
+                        SliderDefaults.Track(
+                            sliderState = sliderState,
+                            modifier = Modifier.height(12.dp),
+                            drawStopIndicator = null,
+                            thumbTrackGapSize = 4.dp,
+                            trackInsideCornerSize = 2.dp,
+                        )
+                    },
+                    modifier = Modifier.weight(1f).semantics {
+                        contentDescription = "Playback speed"
+                        stateDescription = formatSpeed(shown)
+                    },
+                )
+                IconButton(onClick = { step(SPEED_STEP) }, enabled = speed < range.endInclusive) {
+                    Icon(Icons.Default.Add, "Faster")
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            ) {
+                SPEEDS.forEach { s ->
+                    FilterChip(
+                        selected = s == speed,
+                        onClick = { if (s != speed) onSpeed(s) },
+                        label = { Text(formatSpeed(s)) },
+                    )
+                }
             }
         }
     }
