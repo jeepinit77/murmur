@@ -104,5 +104,7 @@ dependencies {
     "playImplementation"(libs.mlkit.genai.prompt)
     "playImplementation"(libs.mlkit.text.recognition)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.mockito)
     testImplementation(libs.okhttp.mockwebserver)
 }

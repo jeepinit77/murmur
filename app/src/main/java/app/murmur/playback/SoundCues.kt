@@ -34,7 +34,7 @@ class SoundCues(private val reader: Reader, private val settings: Settings, priv
 
     fun start() {
         scope.launch {
-            reader.state.map { it.playWhenReady && it.buffering }.distinctUntilChanged().collectLatest { loading ->
+            reader.state.map { it.playWhenReady && it.buffering && it.interruptedAt == null }.distinctUntilChanged().collectLatest { loading ->
                 if (loading) {
                     // Quick starts stay silent.
                     delay(SILENT_MS)

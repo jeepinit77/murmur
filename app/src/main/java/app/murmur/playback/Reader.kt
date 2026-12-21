@@ -1,18 +1,11 @@
 package app.murmur.playback
 
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.PlaybackParams
 import android.os.SystemClock
-import android.util.Log
-import androidx.core.content.ContextCompat
 import app.murmur.audio.Pcm
 import app.murmur.library.LibraryStore
 import app.murmur.settings.Settings
@@ -27,6 +20,8 @@ import app.murmur.voice.Voice
 import app.murmur.voice.VoiceSources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -40,6 +35,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.coroutineContext
 import kotlin.math.min
 
@@ -56,13 +52,13 @@ data class ReaderState(
     val error: String? = null,
     val speed: Float = 1f,
     val sleepAtElapsed: Long? = null,
-    val queueSize: Int = 0,
+    val interruptedAt: Long? = null,
     /** Library ids waiting to be read after the current item, in order. */
     val queuedIds: List<String> = emptyList(),
     /** Something worth knowing that isn't an error, such as a missing voice for the article's language. */
     val notice: String? = null,
 ) {
-    val isPlaying: Boolean get() = playWhenReady && !buffering && !ended
+    val isPlaying: Boolean get() = playWhenReady && interruptedAt == null && !buffering && !ended
 }
 
 /** The loaded document and its segmentation, for the reader UI. */
@@ -89,11 +85,13 @@ class ReaderContent(val docId: String, val document: Document, val segments: Lis
  * main thread; state is exposed as a [StateFlow].
  */
 class Reader(
-    private val context: Context,
+    private val focus: PlaybackFocus,
     private val scope: CoroutineScope,
     private val voices: VoiceSources,
     private val settings: Settings,
     private val library: LibraryStore,
+    private val newTrack: (Int, Float) -> AudioTrack = ::createAudioTrack,
+    private val now: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val _state = MutableStateFlow(ReaderState(speed = settings.speed.value))
     val state: StateFlow<ReaderState> = _state.asStateFlow()
@@ -102,29 +100,28 @@ class Reader(
     val content: StateFlow<ReaderContent?> = _content.asStateFlow()
 
     private val segmenter = SentenceSegmenter()
-    private val queue = ArrayDeque<String>()
+    // A later transport command supersedes any suspended load, import or preview.
+    private var commandId = 0L
     /** Notifications waiting to be read after the one being read now. */
-    private val interjections = ArrayDeque<Pair<String, Document>>()
+    private val interjections = ArrayDeque<ReaderContent>()
     /** Where to go back to after reading notifications. */
     private var resumeAfter: Resume? = null
-    private class Resume(val docId: String, val index: Int, val play: Boolean)
+    private data class Resume(val content: ReaderContent, val index: Int, val play: Boolean)
     private var playJob: Job? = null
     private var sleepJob: Job? = null
-    @Volatile private var track: AudioTrack? = null
-    private val audioManager = context.getSystemService(AudioManager::class.java)
-    private var focusRequest: AudioFocusRequest? = null
-    /** The article to resume when another app gives audio focus back, and when it was paused. */
-    private var resumeOnFocusGain: FocusResume? = null
-    private class FocusResume(val docId: String, val pausedAt: Long)
-    /** When playback last stopped, for ignoring Play from headphones and cars after a long pause. */
-    @Volatile private var stoppedAt = 0L
-    private var noisyRegistered = false
+    private var track: AudioTrack? = null
+    private var ducked = false
+    private var interruptionTimeout: Job? = null
+    private var stoppedAt = 0L
 
     // ---- Loading -------------------------------------------------------------------------
 
-    /** Shows a placeholder while a shared item is being fetched, so controls appear at once. */
-    fun showPreparing(title: String) {
-        stopAudio()
+    internal fun beginSelection(): Long = ++commandId
+
+    fun showPreparing(title: String): Long {
+        closeOutput()
+        resumeAfter = null
+        interjections.clear()
         _content.value = null
         _state.update {
             it.copy(
@@ -132,82 +129,78 @@ class Reader(
                 playWhenReady = true, buffering = true, ended = false, error = null, notice = null,
             )
         }
+        return beginSelection()
     }
 
-    /** Clears the "Preparing" placeholder when an import is canceled. */
-    fun clearPreparing() {
-        if (_state.value.docId == PREPARING_ID) {
-            _state.update { it.copy(docId = null, title = "", playWhenReady = false, buffering = false) }
-            abandonFocus()
+    fun clearPreparing(command: Long, error: String? = null) {
+        if (command != commandId || _state.value.docId != PREPARING_ID) return
+        if (error == null) pauseAndClear() else showError(error)
+    }
+
+    private fun showError(message: String) {
+        pause()
+        _state.update { it.copy(docId = it.docId?.takeUnless { id -> id == PREPARING_ID }, error = message) }
+    }
+
+    /** Commit a selection only if it still belongs to the most recent command. */
+    suspend fun open(
+        docId: String,
+        document: Document,
+        startIndex: Int? = null,
+        autoplay: Boolean,
+        command: Long = beginSelection(),
+    ): Boolean {
+        if (command != commandId) return false
+        val loaded = _content.value
+        if (loaded?.docId == docId && loaded.document == document && !_state.value.ended) {
+            if (startIndex != null && startIndex != _state.value.currentIndex) seekTo(startIndex)
+            if (autoplay && !_state.value.playWhenReady) play()
+            return true
         }
+        val prepared = prepare(docId, document)
+        if (command != commandId) return false
+        val pausedDuringImport = _state.value.docId == PREPARING_ID && !isBusy()
+        select(prepared, startIndex, autoplay && !pausedDuringImport)
+        return true
     }
 
-    fun showError(message: String) {
-        stopAudio()
-        if (_state.value.docId == PREPARING_ID) {
-            _state.update { it.copy(docId = null, playWhenReady = false, buffering = false, error = message) }
-        } else {
-            _state.update { it.copy(playWhenReady = false, buffering = false, error = message) }
-        }
-        abandonFocus()
+    private suspend fun prepare(id: String, document: Document) = withContext(Dispatchers.Default) {
+        ReaderContent(id, document, segmenter.segment(document))
     }
 
-    /** Loads a document (segmenting off the main thread) and optionally starts speaking. */
-    suspend fun open(docId: String, document: Document, startIndex: Int? = null, autoplay: Boolean) {
-        if (!isEphemeral(docId)) {
-            // Opening something else ends any notification reading and its resume point.
+    private fun select(content: ReaderContent, startIndex: Int?, autoplay: Boolean) {
+        val id = content.docId
+        if (!isEphemeral(id)) {
             resumeAfter = null
             interjections.clear()
+            removeFromQueue(id)
         }
-        val loaded = _content.value
-        if (loaded?.docId == docId && loaded.document == document) {
-            // Already open: a given start (Listen from here) still moves there.
-            if (startIndex != null && startIndex != _state.value.currentIndex) {
-                if (autoplay && !_state.value.playWhenReady) {
-                    _state.update { it.copy(currentIndex = startIndex.coerceIn(0, (loaded.segments.size - 1).coerceAtLeast(0)), ended = false) }
-                } else {
-                    seekTo(startIndex)
-                }
-            }
-            if (autoplay && !_state.value.playWhenReady) play()
-            return
-        }
-        stopAudio()
-        // Coming straight from the "Preparing" placeholder: stay in the loading state so the
-        // loading indicator and sound carry on without a break until the first audio.
-        val stillLoading = autoplay && _state.value.docId == PREPARING_ID
-        val segments = withContext(Dispatchers.Default) { segmenter.segment(document) }
-        val content = ReaderContent(docId, document, segments)
+        if (!autoplay) closeOutput()
+        val start = startIndex ?: if (isEphemeral(id)) 0 else library.progressOf(id)
         _content.value = content
-        val start = (startIndex ?: if (isEphemeral(docId)) 0 else library.progressOf(docId)).let { if (it >= segments.size) 0 else it }
         _state.update {
             it.copy(
-                docId = docId, title = document.title, segmentCount = segments.size, currentIndex = start,
-                playWhenReady = stillLoading, buffering = stillLoading, ended = false, error = null,
-                notice = languageNotice(document),
+                docId = id, title = content.document.title, segmentCount = content.segments.size,
+                currentIndex = start.takeIf { i -> i in content.segments.indices } ?: 0,
+                playWhenReady = autoplay, buffering = autoplay, ended = false, error = null,
+                notice = languageNotice(content.document),
             )
         }
-        if (autoplay) play()
+        if (autoplay) startPlayback()
     }
 
-    /**
-     * Swaps in a new version of the open document (after a reload), continuing at [index] and
-     * keeping playback going if it was.
-     */
+    /** A reload must never restart paused speech or replace a more recent selection. */
     suspend fun replaceDocument(docId: String, document: Document, index: Int) {
-        if (_content.value?.docId != docId) return
-        val wasPlaying = _state.value.playWhenReady
-        stopAudio()
-        val segments = withContext(Dispatchers.Default) { segmenter.segment(document) }
-        _content.value = ReaderContent(docId, document, segments)
-        _state.update {
-            it.copy(
-                title = document.title, segmentCount = segments.size,
-                currentIndex = index.coerceIn(0, (segments.size - 1).coerceAtLeast(0)),
-                ended = false, error = null, notice = languageNotice(document),
-            )
+        val previous = _content.value?.takeIf { it.docId == docId } ?: return
+        val updated = prepare(docId, document)
+        if (_content.value !== previous) return
+        if (_state.value.ended) {
+            // Refresh a finished book without replaying it or disturbing a queue transition.
+            _content.value = updated
+            _state.update { it.copy(title = document.title, segmentCount = updated.segments.size) }
+            return
         }
-        if (wasPlaying) play()
+        select(updated, index, _state.value.playWhenReady)
     }
 
     /** "No voice installed for French" when the article's language has no installed voice. */
@@ -220,124 +213,122 @@ class Reader(
     }
 
     suspend fun openFromLibrary(docId: String, autoplay: Boolean): Boolean {
+        val command = beginSelection()
         val doc = library.load(docId) ?: return false
-        open(docId, doc, autoplay = autoplay)
-        return true
+        return open(docId, doc, autoplay = autoplay, command = command)
     }
 
-    /**
-     * Reads [document] (a notification) now, then goes back to what was open at the same sentence,
-     * playing again only if it was playing. Notifications arriving meanwhile are read in turn.
-     * [docId] must start with [EPHEMERAL_PREFIX]; nothing about it is saved to the library.
-     */
+    /** Retain the interrupted article in memory so returning to it needs no asynchronous reload. */
     suspend fun interject(docId: String, document: Document): Boolean {
         require(isEphemeral(docId))
+        val command = commandId
+        val message = prepare(docId, document)
+        if (command != commandId || _state.value.docId == PREPARING_ID || _state.value.interruptedAt != null) return false
         val cur = _content.value
         val s = _state.value
-        if (cur != null && isEphemeral(cur.docId) && s.playWhenReady && !s.ended) {
-            interjections.addLast(docId to document)
+        if (cur != null && isEphemeral(cur.docId) && s.playWhenReady) {
+            interjections.addLast(message)
             return true
         }
-        if (cur != null && !isEphemeral(cur.docId) && s.docId == cur.docId) {
-            // The app that posted the notification often plays its own sound first, which pauses
-            // the article briefly (transient focus loss). That still counts as playing, so the
-            // article continues after the notification instead of staying paused.
-            val interrupted = resumeOnFocusGain?.let {
-                it.docId == cur.docId && SystemClock.elapsedRealtime() - it.pausedAt < FOCUS_RESUME_LIMIT_MS
-            } == true
-            resumeAfter = Resume(cur.docId, s.currentIndex, (s.playWhenReady || interrupted) && !s.ended)
-            // The notification takes over now; focus coming back mustn't restart the article mid-notification.
-            resumeOnFocusGain = null
+        if (cur != null && !isEphemeral(cur.docId)) {
+            resumeAfter = Resume(cur, s.currentIndex, s.playWhenReady && !s.ended)
         }
-        open(docId, document, startIndex = 0, autoplay = true)
+        select(message, 0, autoplay = true)
         if (_state.value.playWhenReady) return true
-        // Refused audio focus (during a call, for example): go back to what was open, as it was.
-        PlaybackLog.w(TAG, "Couldn't read the notification now: no audio focus")
-        onNotificationEnded()
+        returnToArticle()
         return false
     }
 
-    /** The "Preparing" placeholder is showing and hasn't been paused. */
-    fun isPreparingToPlay(): Boolean = _state.value.let { it.docId == PREPARING_ID && it.playWhenReady }
-
-    /** Drops a deleted item from the queue. */
     fun removeFromQueue(docId: String) {
-        if (queue.removeAll { it == docId }) _state.update { it.copy(queueSize = queue.size, queuedIds = queue.toList()) }
+        _state.update { it.copy(queuedIds = it.queuedIds - docId) }
     }
 
-    /** Plays a queued item now, taking it out of the queue. */
     fun playFromQueue(docId: String) {
-        removeFromQueue(docId)
         scope.launch { openFromLibrary(docId, autoplay = true) }
     }
 
-    fun enqueue(docId: String) {
-        queue.addLast(docId)
-        _state.update { it.copy(queueSize = queue.size, queuedIds = queue.toList()) }
+    fun enqueue(docId: String): Boolean {
+        val s = _state.value
+        if (docId == s.docId || docId == resumeAfter?.content?.docId || docId in s.queuedIds) return false
+        _state.value = s.copy(queuedIds = s.queuedIds + docId)
+        return true
     }
 
-    /** True when something real is loaded and playing or about to play. */
-    fun isBusy(): Boolean = _state.value.let { it.playWhenReady && it.docId != null && !it.ended }
+    fun isBusy(): Boolean = _state.value.playWhenReady
 
     // ---- Transport -----------------------------------------------------------------------
 
     fun play() {
+        if (isBusy()) return
+        if (_state.value.docId == PREPARING_ID) {
+            _state.update { it.copy(playWhenReady = true, buffering = true) }
+            return
+        }
+        if (_content.value == null) return
+        beginSelection()
+        _state.update { it.copy(playWhenReady = true, error = null) }
+        startPlayback()
+    }
+
+    /** Only this path starts speech. Temporary loss suspends output without changing user intent. */
+    private fun startPlayback() {
         val content = _content.value ?: return
-        // Ended, with something added to Up next since: go on to it instead of starting over.
-        if (_state.value.ended && !isEphemeral(content.docId) && queue.isNotEmpty()) {
-            val nextId = queue.removeFirst()
-            _state.update { it.copy(queueSize = queue.size, queuedIds = queue.toList()) }
-            scope.launch { if (!openFromLibrary(nextId, autoplay = true)) play() }
+        val s = _state.value
+        if (!s.playWhenReady || s.interruptedAt != null) return
+        if (s.ended && s.queuedIds.isNotEmpty()) {
+            launchPlayback { advanceQueue() }
             return
         }
-        PlaybackLog.i(TAG, "Play ${content.docId} at sentence ${_state.value.currentIndex}")
-        // A notification read while nothing of Murmur's was playing borrows the audio only briefly,
-        // so music or a podcast in another app pauses and then resumes by itself.
+        if (content.segments.isEmpty()) {
+            showError("Nothing to read")
+            return
+        }
         val transient = isEphemeral(content.docId) && resumeAfter?.play != true
-        if (content.segments.isEmpty() || !requestFocus(transient)) {
-            _state.update { it.copy(playWhenReady = false, buffering = false) }
+        if (!focus.ensure(transient, ::onFocusChange)) {
+            showError("Audio unavailable. Tap Play to try again.")
             return
         }
-        val from = if (_state.value.ended) 0 else _state.value.currentIndex
-        _state.update { it.copy(playWhenReady = true, ended = false, error = null, currentIndex = from) }
+        val from = if (s.ended) 0 else s.currentIndex
+        PlaybackLog.i(TAG, "Play ${content.docId} at sentence $from")
+        _state.update { it.copy(ended = false, currentIndex = from, error = null) }
         startLoop(content, from)
     }
 
     fun pause() {
-        val brief = _content.value?.let { isEphemeral(it.docId) } == true && resumeAfter?.play != true
-        pauseKeepingFocus()
-        // A notification read took the audio only briefly; give it back so other apps' music resumes.
-        if (brief) abandonFocus()
+        // A visible import can still finish loading into a paused player.
+        if (_state.value.docId != PREPARING_ID) beginSelection()
+        if (isBusy()) {
+            stoppedAt = now()
+            PlaybackLog.i(TAG, "Paused at sentence ${_state.value.currentIndex}")
+        }
+        resumeAfter = resumeAfter?.copy(play = false)
+        closeOutput()
+        _state.update { it.copy(playWhenReady = false, buffering = false) }
     }
 
-    private fun pauseKeepingFocus() {
-        // Where it was called from says why (focus loss, headphones unplugged, controls, sleep timer).
-        if (_state.value.playWhenReady) {
-            val caller = Throwable().stackTrace.getOrNull(2)
-            PlaybackLog.i(TAG, "Pause from ${caller?.fileName}:${caller?.lineNumber}")
-        }
-        if (_state.value.playWhenReady) stoppedAt = SystemClock.elapsedRealtime()
-        _state.update { it.copy(playWhenReady = false, buffering = false) }
-        stopAudio()
-        resumeOnFocusGain = null
-        // Pausing while a notification is read means the article stays paused afterward too.
-        resumeAfter = resumeAfter?.let { Resume(it.docId, it.index, play = false) }
+    internal fun pauseForPreview(): (() -> Unit)? {
+        val canResume = _state.value.interruptedAt == null
+        pause()
+        if (!canResume) return null
+        val command = commandId
+        return { if (command == commandId) play() }
     }
 
     /** How long nothing has been playing, in milliseconds; 0 while playing. */
     fun idleMillis(): Long =
         if (_state.value.playWhenReady) 0L
         else if (stoppedAt == 0L) Long.MAX_VALUE
-        else SystemClock.elapsedRealtime() - stoppedAt
+        else now() - stoppedAt
 
     fun toggle() = if (_state.value.playWhenReady) pause() else play()
 
     fun seekTo(index: Int) {
         val content = _content.value ?: return
+        beginSelection()
         val i = index.coerceIn(0, (content.segments.size - 1).coerceAtLeast(0))
         _state.update { it.copy(currentIndex = i, ended = false) }
         saveProgress(content.docId, i)
-        if (_state.value.playWhenReady) startLoop(content, i)
+        restartIfPlaying()
     }
 
     fun next() = seekTo(_state.value.currentIndex + 1)
@@ -380,14 +371,12 @@ class Reader(
     fun setSpeed(speed: Float) {
         settings.setSpeed(speed)
         _state.update { it.copy(speed = settings.speed.value) }
-        val content = _content.value
-        if (_state.value.playWhenReady && content != null) startLoop(content, _state.value.currentIndex)
+        restartIfPlaying()
     }
 
     /** Re-synthesizes from the current sentence, e.g. after the voice changed. */
     fun restartIfPlaying() {
-        val content = _content.value ?: return
-        if (_state.value.playWhenReady) startLoop(content, _state.value.currentIndex)
+        if (!_state.value.ended) startPlayback()
     }
 
     fun setSleepTimer(minutes: Int?) {
@@ -396,7 +385,7 @@ class Reader(
             _state.update { it.copy(sleepAtElapsed = null) }
             return
         }
-        val at = SystemClock.elapsedRealtime() + minutes * 60_000L
+        val at = now() + minutes * 60_000L
         _state.update { it.copy(sleepAtElapsed = at) }
         sleepJob = scope.launch {
             delay(minutes * 60_000L)
@@ -406,10 +395,18 @@ class Reader(
     }
 
     fun close() {
+        setSleepTimer(null)
+        _state.update { it.copy(queuedIds = emptyList()) }
+        pauseAndClear()
+    }
+
+    private fun pauseAndClear() {
         pause()
-        abandonFocus()
+        if (_state.value.docId == PREPARING_ID) beginSelection()
+        resumeAfter = null
+        interjections.clear()
         _content.value = null
-        _state.update { ReaderState(speed = it.speed) }
+        _state.update { ReaderState(speed = it.speed, queuedIds = it.queuedIds, sleepAtElapsed = it.sleepAtElapsed) }
     }
 
     // ---- Streaming pipeline --------------------------------------------------------------
@@ -417,25 +414,33 @@ class Reader(
     private class Chunk(val index: Int, val samples: FloatArray, val sampleRate: Int)
 
     private fun startLoop(content: ReaderContent, from: Int) {
-        playJob?.cancel()
-        track?.let { releaseTrack(it) }
         _state.update { it.copy(buffering = true) }
-        registerNoisy()
-        playJob = scope.launch {
-            // The selected voice may still be loading if the app just started (sharing, for example).
+        launchPlayback {
             voices.awaitSelected()
             val voice = voices.resolveFor(content.document.language) ?: voices.resolve()
-            PlaybackLog.i(TAG, "Reading with ${voice?.id} (selected: ${settings.voice.value})")
-            if (voice == null) {
-                showError("Download a voice first")
-                return@launch
-            }
-            try {
-                when (val source = voices.sourceOf(voice)) {
-                    is PcmVoiceSource -> streamPcm(source, voice, content, from)
-                    is PlayingVoiceSource -> speakDirectly(source, voice, content, from)
+                ?: error("Download a voice first")
+            PlaybackLog.i(TAG, "Reading with ${voice.id} (selected: ${settings.voice.value})")
+            when (val source = voices.sourceOf(voice)) {
+                is PcmVoiceSource -> streamPcm(source, voice, content, from)
+                is PlayingVoiceSource -> {
+                    if (ducked) {
+                        interrupt()
+                        return@launchPlayback
+                    }
+                    speakDirectly(source, voice, content, from)
                 }
-                onEnded(content)
+            }
+            coroutineContext.ensureActive()
+            onEnded(content)
+        }
+    }
+
+    private fun launchPlayback(block: suspend CoroutineScope.() -> Unit) {
+        stopAudio()
+        // Publish the job before Main.immediate can finish a short item and start the next.
+        playJob = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                block()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -444,6 +449,7 @@ class Reader(
                 showError(e.message ?: "Speech failed")
             }
         }
+        playJob?.start()
     }
 
     /** Synthesizes a few segments ahead while an [AudioTrack] plays what is ready. */
@@ -493,28 +499,33 @@ class Reader(
             // Every track made here is released here: when the article ends, and when playback is
             // cancelled (pause, seek, speed change) even if a newer track replaced it meanwhile.
             try {
-            for (chunk in chunks) {
-                if (t == null || rate != chunk.sampleRate) {
-                    t?.let { releaseTrack(it) }
-                    t = newTrack(chunk.sampleRate, trackSpeed)
-                    rate = chunk.sampleRate
-                    written = 0L
-                }
-                if (chunk.index != _state.value.currentIndex || _state.value.buffering) {
-                    withContext(Dispatchers.Main) {
-                        _state.update { it.copy(currentIndex = chunk.index, buffering = false) }
-                        saveProgress(content.docId, chunk.index)
+                for (chunk in chunks) {
+                    if (t == null || rate != chunk.sampleRate) {
+                        t?.let { releaseTrack(it) }
+                        t = newTrack(chunk.sampleRate, trackSpeed)
+                        val output = t
+                        withContext(Dispatchers.Main.immediate) {
+                            if (ducked) output.setVolume(DUCK_VOLUME)
+                            track = output
+                            output.play()
+                        }
+                        rate = chunk.sampleRate
+                        written = 0L
                     }
+                    if (chunk.index != _state.value.currentIndex || _state.value.buffering) {
+                        withContext(Dispatchers.Main) {
+                            _state.update { it.copy(currentIndex = chunk.index, buffering = false) }
+                            saveProgress(content.docId, chunk.index)
+                        }
+                    }
+                    written += writeBlocking(t, chunk.samples, rate)
                 }
-                written += writeBlocking(t, chunk.samples, rate)
-            }
-            // Let the tail of the last sentence play out.
-            if (t != null) {
-                while ((t.playbackHeadPosition.toLong() and 0xffffffffL) < written) {
-                    coroutineContext.ensureActive()
-                    delay(50)
-                }
-            }
+                // Let the tail of the last sentence play out.
+                val output = t ?: return@withContext
+                // A stopped audio device must not leave the player silently draining forever.
+                withTimeoutOrNull(5_000L) {
+                    while ((output.playbackHeadPosition.toLong() and 0xffffffffL) < written) delay(50)
+                } ?: error("Audio output stalled. Tap Play to try again.")
             } finally {
                 t?.let { releaseTrack(it) }
             }
@@ -565,57 +576,38 @@ class Reader(
 
     private suspend fun onEnded(content: ReaderContent) {
         if (isEphemeral(content.docId)) {
-            onNotificationEnded()
+            val next = interjections.removeFirstOrNull()
+            if (next == null) returnToArticle() else select(next, 0, autoplay = true)
             return
         }
         library.setFinished(content.docId, true)
-        val nextId = queue.removeFirstOrNull()
-        _state.update { it.copy(queueSize = queue.size, queuedIds = queue.toList()) }
-        if (nextId != null) {
-            // Launched separately: opening cancels the current play job, which is this one. An
-            // item that can't be opened (deleted meanwhile) is skipped instead of leaving the
-            // player stuck "playing" with no sound.
-            scope.launch {
-                if (!openFromLibrary(nextId, autoplay = true)) {
-                    _state.update { it.copy(playWhenReady = false, buffering = false, ended = true, currentIndex = 0) }
-                    stoppedAt = SystemClock.elapsedRealtime()
-                    unregisterNoisy()
-                    abandonFocus()
-                    if (queue.isNotEmpty()) onEnded(content)
-                }
-            }
-            return
-        }
-        stoppedAt = SystemClock.elapsedRealtime()
-        _state.update { it.copy(playWhenReady = false, buffering = false, ended = true, currentIndex = 0) }
-        unregisterNoisy()
-        abandonFocus()
+        _state.update { it.copy(ended = true, currentIndex = 0) }
+        advanceQueue()
     }
 
-    /** After a notification: the next notification, or back to what was open before. */
-    private fun onNotificationEnded() {
-        val next = interjections.removeFirstOrNull()
-        if (next != null) {
-            // Launched separately: opening cancels the current play job, which is this one.
-            scope.launch { open(next.first, next.second, startIndex = 0, autoplay = true) }
-            return
-        }
-        val back = resumeAfter
-        resumeAfter = null
-        scope.launch {
-            val doc = back?.let { library.load(it.docId) }
-            if (back != null && doc != null) {
-                open(back.docId, doc, startIndex = back.index, autoplay = back.play)
-                if (!back.play) {
-                    unregisterNoisy()
-                    abandonFocus()
-                }
-            } else {
-                stopAudio()
-                abandonFocus()
-                _content.value = null
-                _state.update { ReaderState(speed = it.speed) }
+    /** Stay in the playback job. Pause cancels the load without losing the next item. */
+    private suspend fun advanceQueue() {
+        while (true) {
+            val id = _state.value.queuedIds.firstOrNull() ?: break
+            val next = library.load(id)?.let { prepare(id, it) }
+            if (id != _state.value.queuedIds.firstOrNull()) continue
+            if (next != null && next.segments.isNotEmpty() && id != _state.value.docId) {
+                select(next, null, autoplay = true)
+                return
             }
+            removeFromQueue(id)
+        }
+        stoppedAt = now()
+        closeOutput()
+        _state.update { it.copy(playWhenReady = false, buffering = false, ended = true, currentIndex = 0) }
+    }
+
+    private fun returnToArticle() {
+        val back = resumeAfter
+        if (back != null && library.meta(back.content.docId) != null) {
+            select(back.content, back.index, back.play)
+        } else {
+            pauseAndClear()
         }
     }
 
@@ -625,8 +617,8 @@ class Reader(
         while (offset < samples.size) {
             coroutineContext.ensureActive()
             val n = t.write(samples, offset, min(step, samples.size - offset), AudioTrack.WRITE_BLOCKING)
-            if (n < 0) {
-                coroutineContext.ensureActive() // the track was released because we were cancelled
+            if (n <= 0) {
+                coroutineContext.ensureActive() // pause can interrupt a blocking write
                 throw IllegalStateException("AudioTrack write failed: $n")
             }
             offset += n
@@ -634,126 +626,70 @@ class Reader(
         return samples.size.toLong()
     }
 
-    /** A fresh track per play loop, so nothing stale from before a pause or seek can play. */
-    private fun newTrack(rate: Int, speed: Float): AudioTrack {
-        val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
-        val t = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build(),
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                    .setSampleRate(rate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build(),
-            )
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .setBufferSizeInBytes(maxOf(minBuf, rate)) // 4-byte floats: ~250 ms
-            .build()
-        if (speed != 1f) t.playbackParams = PlaybackParams().setSpeed(speed).setPitch(1f)
-        t.play()
-        track = t
-        return t
-    }
-
-    private fun releaseTrack(t: AudioTrack) {
-        runCatching {
-            t.pause()
-            t.flush()
-            t.release()
+    private suspend fun releaseTrack(t: AudioTrack) = withContext(NonCancellable) {
+        // Cancellation must not skip release on the dispatch back to the writer thread.
+        withContext(Dispatchers.Main.immediate) {
+            if (track === t) track = null
         }
-        if (track === t) track = null
+        t.release()
     }
 
     private fun stopAudio() {
         playJob?.cancel()
         playJob = null
-        track?.let { releaseTrack(it) }
-        unregisterNoisy()
+        // Wake a blocking write now. The streaming job owns the track and releases it once.
+        track?.let {
+            it.pause()
+            it.flush()
+            track = null
+        }
     }
 
-    // ---- Audio focus / headphones --------------------------------------------------------
-
-    private fun focusName(change: Int) = when (change) {
-        AudioManager.AUDIOFOCUS_GAIN -> "gain"
-        AudioManager.AUDIOFOCUS_LOSS -> "loss"
-        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> "brief loss"
-        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> "brief loss (can duck)"
-        else -> change.toString()
+    private fun closeOutput() {
+        stopAudio()
+        focus.release()
+        ducked = false
+        clearInterruption()
     }
 
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        PlaybackLog.i(TAG, "Audio focus change: ${focusName(change)}")
-        scope.launch {
-            when (change) {
-                AudioManager.AUDIOFOCUS_LOSS -> pause()
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                    // Speech is hard to follow when ducked, so pause briefly instead.
-                    val wasPlaying = _state.value.playWhenReady
-                    val back = resumeAfter
-                    pauseKeepingFocus()
-                    // Not a pause by the listener, so notification reading still goes back afterward.
-                    resumeAfter = back
-                    val docId = _state.value.docId
-                    resumeOnFocusGain = if (wasPlaying && docId != null) FocusResume(docId, SystemClock.elapsedRealtime()) else null
-                }
-                AudioManager.AUDIOFOCUS_GAIN -> {
-                    val r = resumeOnFocusGain
-                    resumeOnFocusGain = null
-                    // Only after a short interruption, and only the article that was interrupted.
-                    if (r != null && r.docId == _state.value.docId &&
-                        SystemClock.elapsedRealtime() - r.pausedAt < FOCUS_RESUME_LIMIT_MS
-                    ) play()
-                }
+    // ---- Audio focus ---------------------------------------------------------------------
+
+    private fun onFocusChange(change: Int) {
+        PlaybackLog.i(TAG, "Audio focus change: $change")
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> pause()
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                // Only the PCM player owns its output volume. Google voices play in another app.
+                if (track?.setVolume(DUCK_VOLUME) == AudioTrack.SUCCESS) ducked = true
+                else interrupt()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> interrupt()
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (ducked) track?.setVolume(1f)
+                ducked = false
+                val since = _state.value.interruptedAt ?: return
+                clearInterruption()
+                if (now() - since < FOCUS_RESUME_LIMIT_MS) startPlayback() else pause()
             }
         }
     }
 
-    private fun requestFocus(transient: Boolean): Boolean {
-        val gain = if (transient) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT else AudioManager.AUDIOFOCUS_GAIN
-        // Both kinds share the listener, so Android treats them as one client and switching between
-        // them doesn't make Murmur lose focus to itself.
-        val req = focusRequest?.takeIf { it.focusGain == gain } ?: AudioFocusRequest.Builder(gain)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build(),
-            )
-            .setWillPauseWhenDucked(true)
-            .setOnAudioFocusChangeListener(focusListener)
-            .build()
-            .also { focusRequest = it }
-        return audioManager.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-    }
-
-    private fun abandonFocus() {
-        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-    }
-
-    private val noisyReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) pause()
+    private fun interrupt() {
+        if (!isBusy() || _state.value.interruptedAt != null) return
+        ducked = false
+        stopAudio()
+        // Keep focus and the unplug receiver. A second loss must not extend the deadline.
+        _state.update { it.copy(interruptedAt = now(), buffering = false) }
+        interruptionTimeout = scope.launch {
+            delay(FOCUS_RESUME_LIMIT_MS)
+            pause()
         }
     }
 
-    private fun registerNoisy() {
-        if (noisyRegistered) return
-        ContextCompat.registerReceiver(
-            context, noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
-        noisyRegistered = true
-    }
-
-    private fun unregisterNoisy() {
-        if (!noisyRegistered) return
-        runCatching { context.unregisterReceiver(noisyReceiver) }
-        noisyRegistered = false
+    private fun clearInterruption() {
+        interruptionTimeout?.cancel()
+        interruptionTimeout = null
+        _state.update { it.copy(interruptedAt = null) }
     }
 
     companion object {
@@ -767,8 +703,33 @@ class Reader(
         private const val FOCUS_RESUME_LIMIT_MS = 2 * 60_000L
         /** After being paused this long, Play from headphones, cars and other devices is ignored. */
         const val DEVICE_PLAY_LIMIT_MS = 15 * 60_000L
+        private const val DUCK_VOLUME = 0.25f
         private const val LOOKAHEAD = 4
         private const val MAX_MODEL_SPEED = 1.6f
         private val RETRY_DELAYS_MS = longArrayOf(300, 800, 2000)
     }
+}
+
+/** A fresh track per play loop, so nothing stale from before a pause or seek can play. */
+private fun createAudioTrack(rate: Int, speed: Float): AudioTrack {
+    val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
+    val t = AudioTrack.Builder()
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build(),
+        )
+        .setAudioFormat(
+            AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                .setSampleRate(rate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build(),
+        )
+        .setTransferMode(AudioTrack.MODE_STREAM)
+        .setBufferSizeInBytes(maxOf(minBuf, rate)) // 4-byte floats: ~250 ms
+        .build()
+    if (speed != 1f) t.playbackParams = PlaybackParams().setSpeed(speed).setPitch(1f)
+    return t
 }

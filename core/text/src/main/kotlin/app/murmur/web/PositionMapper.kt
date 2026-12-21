@@ -2,6 +2,7 @@ package app.murmur.web
 
 import app.murmur.text.Document
 import app.murmur.text.Segment
+import kotlin.math.abs
 
 /**
  * Keeps the listening position when an article is reloaded and its segments shift: remembers
@@ -9,19 +10,26 @@ import app.murmur.text.Segment
  */
 object PositionMapper {
 
-    data class Anchor(val paragraph: String, val offset: Int, val fraction: Float)
+    data class Anchor(val paragraph: String, val offset: Int, val fraction: Float, val sentence: String)
 
     fun anchor(document: Document, segments: List<Segment>, index: Int): Anchor? {
         val seg = segments.getOrNull(index) ?: return null
         val paragraph = document.chapters.getOrNull(seg.chapter)?.paragraphs?.getOrNull(seg.paragraph) ?: return null
-        return Anchor(paragraph, seg.start, if (segments.isEmpty()) 0f else index.toFloat() / segments.size)
+        return Anchor(paragraph, seg.start, index.toFloat() / segments.size, seg.text)
     }
 
     /** The segment index in the new version that best matches [anchor]. */
     fun map(anchor: Anchor, document: Document, segments: List<Segment>): Int {
         if (segments.isEmpty()) return 0
         val paragraphs = document.chapters.flatMapIndexed { c, ch -> ch.paragraphs.mapIndexed { p, text -> Triple(c, p, text) } }
-        val exact = paragraphs.firstOrNull { it.third == anchor.paragraph }
+        val exact = paragraphs.singleOrNull { it.third == anchor.paragraph }
+        if (exact == null) {
+            // A PDF refresh can split paragraphs or repeat a heading in the contents.
+            // Prefer the same sentence nearest the old place over the first occurrence.
+            segments.asSequence().filter { it.text == anchor.sentence }
+                .minByOrNull { abs(it.index - anchor.fraction * segments.size) }
+                ?.let { return it.index }
+        }
         val match = exact ?: run {
             val target = tokens(anchor.paragraph)
             if (target.isEmpty()) return@run null

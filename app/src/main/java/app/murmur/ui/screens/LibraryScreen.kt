@@ -260,14 +260,16 @@ fun LibraryScreen(
 
     fun doImport(announceSaved: Boolean = true, block: suspend (onStage: (String) -> Unit) -> Imports.Outcome) {
         busy = true
+        val command = c.reader.beginSelection()
         scope.launch {
             try {
                 val outcome = block { stage = it }
                 if (outcome.existing && announceSaved) Toast.makeText(context, R.string.resuming_saved, Toast.LENGTH_SHORT).show()
-                c.reader.open(
+                val opened = c.reader.open(
                     outcome.meta.id, outcome.document,
-                    startIndex = if (outcome.existing) null else 0, autoplay = installed.isNotEmpty(),
+                    startIndex = if (outcome.existing) null else 0, autoplay = installed.isNotEmpty(), command = command,
                 )
+                if (!opened) return@launch
                 c.reader.state.value.notice?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
                 onOpen(outcome.meta.id)
             } catch (e: PendingImportException) {
@@ -514,7 +516,7 @@ fun LibraryScreen(
                             speed = speed,
                             finished = doc.id in finished,
                             nowPlaying = nowPlaying,
-                            playing = nowPlaying && state.playWhenReady && !state.ended,
+                            playing = nowPlaying && state.isPlaying,
                             selected = if (selecting) doc.id in selected else null,
                             onLongClick = { if (doc.id !in selected) selected = selected + doc.id },
                             onClick = {

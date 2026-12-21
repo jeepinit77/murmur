@@ -10,54 +10,142 @@ object PdfTextCleaner {
     private val PAGE_NUMBER = Regex("""^[-–—\s]*(page\s*)?\d{1,4}(\s*(of|/)\s*\d{1,4})?[-–—\s]*$""", RegexOption.IGNORE_CASE)
     /** Front matter is often numbered "ii", "xiv" (lowercase only, so words aren't caught). */
     private val ROMAN_PAGE_NUMBER = Regex("""^[-–—\s]*[ivxlc]{1,7}[-–—\s]*$""")
-    private val SENTENCE_END = Regex("""[.!?:"”’)]$""")
-    /** The lines Murmur adds around tables found in scanned pages, which repeat on purpose. */
-    private val TABLE_MARKER = Regex("""^(Table( with \d+ rows)?(:.*)?|End of table)\.$""")
+    private val SENTENCE_END = Regex("""[.!?…:"”’)]$""")
+    private val CONTENTS = Regex("""(?:table of )?contents:?""", RegexOption.IGNORE_CASE)
+    private val ENTRY = Regex("""(?:(chapter)\s+)?(\d{1,3})[.):]?\s+(?:[-–—]\s+)?(.+)""", RegexOption.IGNORE_CASE)
+    private val LEADER = Regex("""\s*(?:[.·]\s*){3,}\d+\s*$""")
+    private val CHAPTER = Regex("""c\s*h\s*a\s*p\s*t\s*e\s*r\s+(\d{1,3})(?:\s*[:.–—-]\s+(.+))?""", RegexOption.IGNORE_CASE)
+    private val LIST_ITEM = Regex("""^(?:[•▪◦]|\d{1,3}[.)])\s+""")
+    private val SPACE = Regex("""[\s\u00a0]+""")
     private const val SOFT_HYPHEN = '\u00AD'
 
     private fun isPageNumber(line: String) = PAGE_NUMBER.matches(line) || ROMAN_PAGE_NUMBER.matches(line)
 
     fun clean(title: String, pages: List<String>): Document {
-        val pageLines = pages.map { page -> page.replace("\r", "").replace(SOFT_HYPHEN.toString(), "").lines().map { it.trim() } }
-        val repeated = repeatedLines(pageLines)
-        val lines = pageLines.flatMap { page ->
-            // Page numbers are only taken off the top and bottom of a page; a number elsewhere
-            // (a year on its own line, a table cell) is text.
-            val nonEmpty = page.withIndex().filter { it.value.isNotEmpty() }
-            val edges = setOfNotNull(nonEmpty.firstOrNull()?.index, nonEmpty.lastOrNull()?.index)
-            page.filterIndexed { i, line -> line !in repeated && !(i in edges && isPageNumber(line)) } + ""
-        }
-        val typical = lines.filter { it.length > 20 }.map { it.length }.sorted()
+        val raw = pages.map { page -> page.lines().map { it.replace(SPACE, " ").trim() } }
+        val repeated = repeatedLines(raw)
+        val body = raw.map { trimMargins(it, repeated) }.filter { it.isNotEmpty() }
+        val typical = body.flatten().filter { it.length > 20 }.map { it.length }.sorted()
             .let { if (it.isEmpty()) 80 else it[it.size * 3 / 4] }
-
-        val paragraphs = ArrayList<String>()
+        val chapterNumbers = body.mapNotNull { CHAPTER.matchEntire(it.first())?.groupValues?.get(1)?.toInt() }.toSet()
+        val titles = mutableMapOf<Int, String>()
+        var inContents = false
+        val chapters = mutableListOf<Chapter>()
+        var heading: String? = null
+        var chapterNumber: Int? = null
+        val paragraphs = mutableListOf<String>()
         val current = StringBuilder()
         fun flush() {
-            val p = current.toString().replace(Regex("\\s+"), " ").trim()
-            if (p.isNotEmpty() && p.any { it.isLetterOrDigit() }) paragraphs += p
+            val p = current.toString().replace(SOFT_HYPHEN.toString(), "").trim()
+            if (p.any { it.isLetterOrDigit() }) paragraphs += p
             current.setLength(0)
         }
-        for (line in lines) {
-            if (line.isEmpty()) {
-                // A blank line only ends a paragraph if the text so far reads as finished;
-                // otherwise it is a page break in the middle of a sentence.
-                if (SENTENCE_END.containsMatchIn(current.trimEnd())) flush()
-                continue
-            }
-            if ((current.endsWith("-") || current.endsWith("\u2010")) && current.length > 1 &&
-                current[current.length - 2].isLetter() && line.first().isLowerCase()
+        fun section(name: String) {
+            flush()
+            if (paragraphs.isNotEmpty()) chapters += Chapter(heading, paragraphs.toList())
+            paragraphs.clear()
+            heading = name
+            paragraphs += name // Chapter titles alone aren't spoken by the segmenter.
+        }
+        for (page in body) {
+            val first = page.first()
+            var start = 0
+            val chapter = CHAPTER.matchEntire(first)
+            if (CONTENTS.matches(first)) {
+                if (!inContents) section(first)
+                inContents = true
+                chapterNumber = null
+                start = 1
+            } else if (chapter != null && !(inContents && LEADER.containsMatchIn(first))) {
+                inContents = false
+                val number = chapter.groupValues[1].toInt()
+                val label = "Chapter $number"
+                val inline = chapter.groupValues[2]
+                val titleLines = if (inline.isEmpty()) matchingTitleLines(page, titles[number]) else 0
+                start = 1 + titleLines
+                val subtitle = if (titleLines > 0) titles.getValue(number) else inline
+                // A running chapter header can appear again during a sentence.
+                if (number != chapterNumber) section(if (subtitle.isEmpty()) label else "$label: $subtitle")
+                chapterNumber = number
+            } else if (!inContents && current.isEmpty() && first.length < typical * 0.6 &&
+                first.first().isUpperCase() && first.last().isLetter() &&
+                page.getOrNull(1)?.firstOrNull()?.isUpperCase() == true
             ) {
-                current.setLength(current.length - 1) // de-hyphenate "exam-\nple"
-                current.append(line)
-            } else {
-                if (current.isNotEmpty()) current.append(' ')
-                current.append(line)
+                // A short, unpunctuated page heading followed by the start of a new sentence.
+                paragraphs += first
+                start = 1
             }
-            // A short line that ends a sentence is the end of a paragraph.
-            if (line.length < typical * 0.7 && SENTENCE_END.containsMatchIn(line)) flush()
+
+            for (i in start until page.size) {
+                val line = page[i]
+                if (line.isEmpty()) {
+                    // A gap detected inside a page can also follow an unpunctuated heading.
+                    if (SENTENCE_END.containsMatchIn(current) ||
+                        current.length < typical * 0.7 && !current.endsInHyphen()
+                    ) flush()
+                    continue
+                }
+                if (inContents) {
+                    val entry = ENTRY.matchEntire(line)
+                    if (entry != null) {
+                        flush()
+                        val n = entry.groupValues[2].toInt()
+                        val name = entry.groupValues[3].replace(LEADER, "")
+                        titles[n] = name
+                        val label = if (n in chapterNumbers || entry.groupValues[1].isNotEmpty()) "Chapter $n" else "$n"
+                        paragraphs += "$label: $name"
+                        continue
+                    }
+                    inContents = false
+                }
+                if (LIST_ITEM.containsMatchIn(line)) flush()
+                if (current.endsInHyphen() && line.first().isLowerCase()) {
+                    // Preserve compounds such as "AI-assisted" split after the hyphen.
+                    if (!current[current.length - 2].isUpperCase()) current.setLength(current.length - 1)
+                } else if (current.isNotEmpty()) {
+                    current.append(' ')
+                }
+                current.append(line)
+                if (line.length < typical * 0.7 && SENTENCE_END.containsMatchIn(line)) flush()
+            }
+            // A page turn alone mustn't interrupt a sentence.
+            if (SENTENCE_END.containsMatchIn(current) || current.all { it.isDigit() }) flush()
         }
         flush()
-        return Document(title = title, chapters = listOf(Chapter(null, paragraphs)))
+        if (paragraphs.isNotEmpty() || chapters.isEmpty()) chapters += Chapter(heading, paragraphs)
+        return Document(title = title, chapters = chapters)
+    }
+
+    private fun StringBuilder.endsInHyphen() = length > 1 && this[length - 2].isLetter() &&
+        (last() == '-' || last() == '\u2010' || last() == SOFT_HYPHEN)
+
+    // Remove at most one page number and one running line per end. A year above a
+    // footer and words repeated in the body of a page are part of the document.
+    private fun trimMargins(page: List<String>, repeated: Set<String>): List<String> {
+        var first = page.indexOfFirst { it.isNotEmpty() }
+        if (first < 0) return emptyList()
+        var last = page.indexOfLast { it.isNotEmpty() }
+        if (isPageNumber(page[first])) first++
+        if (isPageNumber(page[last])) last--
+        while (first <= last && page[first].isEmpty()) first++
+        while (first <= last && page[last].isEmpty()) last--
+        if (first <= last && page[first] in repeated) first++
+        if (first <= last && page[last] in repeated) last--
+        if (first > last) return emptyList()
+        return page.subList(first, last + 1).dropWhile { it.isEmpty() }.dropLastWhile { it.isEmpty() }
+    }
+
+    // An exact match lets us join wrapped headings without swallowing the first sentence.
+    private fun matchingTitleLines(page: List<String>, title: String?): Int {
+        if (title == null) return 0
+        var text = ""
+        for (i in 1 until page.size) {
+            if (page[i].isEmpty()) continue
+            text = if (text.isEmpty()) page[i] else "$text ${page[i]}"
+            if (text.equals(title, ignoreCase = true)) return i
+            if (text.length > title.length) break
+        }
+        return 0
     }
 
     /**
@@ -71,14 +159,16 @@ object PdfTextCleaner {
         for (page in pages) {
             edgeLines(page).map { it.replace(DIGITS, "#") }.toSet().forEach { counts[it] = (counts[it] ?: 0) + 1 }
         }
-        val needed = maxOf(2, pages.size / 2)
-        val frequent = counts.filter { it.value >= needed && it.key.length <= 80 && !TABLE_MARKER.matches(it.key) }.keys
+        val needed = (pages.size + 1) / 2
+        val frequent = counts.filter { it.value >= needed && it.key.length <= 80 }.keys
         return pages.flatMap { edgeLines(it) }.filter { it.replace(DIGITS, "#") in frequent }.toSet()
     }
 
     private fun edgeLines(page: List<String>): List<String> {
         val nonEmpty = page.filter { it.isNotEmpty() && !isPageNumber(it) }
-        return nonEmpty.take(1) + nonEmpty.takeLast(1)
+        return listOfNotNull(nonEmpty.firstOrNull(), nonEmpty.lastOrNull())
+            // Preserve complete sentences, including the labels added to scanned tables.
+            .filterNot { CHAPTER.matches(it) || CONTENTS.matches(it) || SENTENCE_END.containsMatchIn(it) }
     }
 
     private const val MIN_PAGES_FOR_HEADERS = 4

@@ -118,14 +118,19 @@ class Imports(
     }
 
     /**
-     * Fetches a web article again with the current settings, keeping its place in the library
+     * Rebuilds a saved PDF or fetches a web article again, keeping its place in the library
      * and the listening position. Returns the new segment index to continue from.
      */
     suspend fun reload(id: String, onStage: (String) -> Unit = {}): Pair<Outcome, Int> {
         val meta = library.meta(id) ?: throw ImportException("This item is no longer in the library")
         val old = library.load(id)
-        val result = webImport(meta.source, settings.extractOptions(), meta.title, onStage)
-        val doc = result.imported.document
+        val webResult = if (meta.isWeb) webImport(meta.source, settings.extractOptions(), meta.title, onStage) else null
+        val imported = webResult?.imported ?: run {
+            val file = withContext(Dispatchers.IO) { meta.takeIf { it.hasSavedPdf }?.let(library::originalFile) }
+                ?: throw ImportException("The original PDF is no longer on this phone")
+            Imported(importer.readSavedPdf(file, meta.source), meta.source, meta.kind)
+        }
+        val doc = imported.document
         val segmenter = SentenceSegmenter()
         val (newSegments, index) = withContext(Dispatchers.Default) {
             val segments = segmenter.segment(doc)
@@ -135,9 +140,9 @@ class Imports(
             } ?: 0
             segments to index
         }
-        val updated = library.replace(id, doc, result.imported.source, result.imported.kind, newSegments.size, result.urlKeys)
+        val updated = library.replace(id, doc, imported.source, imported.kind, newSegments.size, webResult?.urlKeys.orEmpty())
             ?: throw ImportException("This item is no longer in the library")
-        library.setProgress(id, index)
+        library.setProgress(id, index, listened = false)
         return Outcome(updated, doc, existing = false) to index
     }
 

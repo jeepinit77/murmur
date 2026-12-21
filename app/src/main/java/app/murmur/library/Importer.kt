@@ -106,7 +106,7 @@ class Importer(
         return when {
             // Books and PDFs are parsed from a file of their own, not held in memory whole.
             mime == "application/pdf" || lower.endsWith(".pdf") ->
-                keepingFile(".pdf", ::copyTo) { Imported(readPdf(it, name), name, KIND_PDF, original = it) }
+                keepingFile(".pdf", ::copyTo) { Imported(extractPdf(it, name), name, KIND_PDF, original = it) }
             mime.startsWith("image/") || IMAGE_EXTENSIONS.any { lower.endsWith(it) } -> {
                 val reader = pageReader ?: throw ImportException("Reading text in images isn't available in this version of Murmur")
                 val ext = IMAGE_EXTENSIONS.firstOrNull { lower.endsWith(it) } ?: ".${mime.substringAfter('/').ifBlank { "jpg" }}"
@@ -135,13 +135,22 @@ class Importer(
     /** Reads a downloaded PDF; used for links that point at PDF files. */
     suspend fun readPdf(bytes: ByteArray, name: String): Document = withContext(Dispatchers.IO) {
         try {
-            withTempFile(".pdf", { it.writeBytes(bytes) }) { readPdf(it, name) }
+            withTempFile(".pdf", { it.writeBytes(bytes) }) { extractPdf(it, name) }
         } catch (e: OutOfMemoryError) {
             throw ImportException("This PDF is too large to import")
         }
     }
 
-    private suspend fun readPdf(file: File, name: String): Document {
+    /** Re-extracts a local PDF from the library without making a second copy. */
+    internal suspend fun readSavedPdf(file: File, name: String): Document = withContext(Dispatchers.IO) {
+        try {
+            extractPdf(file, name)
+        } catch (e: OutOfMemoryError) {
+            throw ImportException("This PDF is too large to import")
+        }
+    }
+
+    private suspend fun extractPdf(file: File, name: String): Document {
         if (!pdfBoxReady) {
             PDFBoxResourceLoader.init(context)
             pdfBoxReady = true
@@ -155,7 +164,11 @@ class Importer(
             throw ImportException("This PDF can't be read. It may be damaged.")
         }
         loaded.use { pdf ->
-            val stripper = PDFTextStripper().apply { sortByPosition = true }
+            val stripper = PDFTextStripper().apply {
+                sortByPosition = true
+                // Keep PDFBox's spacing and indentation cues distinct from hard line wraps.
+                paragraphStart = "\n"
+            }
             val pages = (1..pdf.numberOfPages).map { page ->
                 stripper.startPage = page
                 stripper.endPage = page
@@ -165,7 +178,9 @@ class Importer(
             val recognized = if (scanned.isNotEmpty() && pageReader != null) recognizePages(file, scanned, pageReader) else emptyMap()
             // Null when the pages couldn't be drawn for text recognition (an encrypted PDF, for example).
             val unreadableScans = recognized == null
-            val title = pdf.documentInformation?.title?.takeIf { it.isNotBlank() } ?: name.substringBeforeLast('.')
+            val title = pdf.documentInformation?.title?.trim()
+                ?.takeUnless { it.isEmpty() || it.startsWith("Microsoft Word - ", ignoreCase = true) }
+                ?: name.substringBeforeLast('.')
             val doc = if (recognized.isNullOrEmpty()) {
                 PdfTextCleaner.clean(title, pages)
             } else {

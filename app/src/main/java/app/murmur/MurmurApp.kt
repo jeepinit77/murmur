@@ -18,6 +18,7 @@ import app.murmur.web.tableAi
 import app.murmur.web.WebViewRenderer
 import app.murmur.library.LibraryStore
 import app.murmur.playback.PlaybackLog
+import app.murmur.playback.PlaybackFocus
 import app.murmur.playback.Reader
 import app.murmur.playback.SoundCues
 import app.murmur.settings.Settings
@@ -117,7 +118,7 @@ class AppContainer(context: Context) {
     /** Site icons for library rows. */
     val siteIcons = SiteIcons(context, http, appScope)
     val imports by lazy { Imports(context, importer, web, library, settings, siteIcons) }
-    val reader = Reader(context, appScope, voices, settings, library)
+    val reader = Reader(PlaybackFocus(context), appScope, voices, settings, library)
     /** Table summaries postponed because Gemini Nano only runs while Murmur is on screen. */
     val pendingTables by lazy { PendingTableSummaries(library, settings, tableAi, reader, appScope) }
     /** Loading and error sounds, driven by the reader's state. */

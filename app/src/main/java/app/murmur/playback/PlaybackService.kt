@@ -184,7 +184,11 @@ class PlaybackService : MediaSessionService() {
         val queue = !save && ((queueWhenBusy && c.reader.isBusy()) || laterShareWaiting)
         val keepPlaying = !save && !queue && c.settings.keepPlayingWhileLoading.value && c.reader.isBusy()
         val showInPlayer = !save && !queue && !keepPlaying
-        if (showInPlayer) c.reader.showPreparing(request.label())
+        val command = when {
+            showInPlayer -> c.reader.showPreparing(request.label())
+            keepPlaying -> c.reader.beginSelection()
+            else -> null
+        }
         ShareNotifications.showProgress(this, request.label(), null)
         val onStage: (String) -> Unit = { stage -> ShareNotifications.showProgress(this, request.label(), stage) }
         val importAgain = request.importAgain || c.settings.savedPageMode.value == SavedPageMode.IMPORT_AGAIN
@@ -195,28 +199,30 @@ class PlaybackService : MediaSessionService() {
                 toast(getString(if (outcome.existing) R.string.saved_page_title else R.string.saved_to_library))
                 stopIfIdle()
             } else if (queue) {
-                c.reader.enqueue(outcome.meta.id)
-                toast(getString(if (outcome.existing) R.string.queued_saved else R.string.queued))
-            } else {
+                if (c.reader.enqueue(outcome.meta.id)) {
+                    toast(getString(if (outcome.existing) R.string.queued_saved else R.string.queued))
+                } else toast("Already in the player")
+            } else if (command != null) {
                 if (outcome.existing) toast(getString(R.string.resuming_saved))
-                // Pausing while the page was being prepared means don't start reading it.
-                val pausedWhilePreparing = showInPlayer && !c.reader.isPreparingToPlay()
-                c.reader.open(outcome.meta.id, outcome.document, startIndex = if (outcome.existing) null else 0, autoplay = !pausedWhilePreparing)
-                c.reader.state.value.notice?.let { toast(it) }
+                val opened = c.reader.open(
+                    outcome.meta.id, outcome.document, startIndex = if (outcome.existing) null else 0,
+                    autoplay = true, command = command,
+                )
+                if (opened) c.reader.state.value.notice?.let { toast(it) } else stopIfIdle()
             }
             if (!outcome.existing && outcome.document.incomplete) {
                 ShareNotifications.showIncomplete(this, outcome.meta)
             }
         } catch (e: CancellationException) {
             ShareNotifications.cancelProgress(this)
-            if (showInPlayer) c.reader.clearPreparing()
+            if (showInPlayer && command != null) c.reader.clearPreparing(command)
             stopIfIdle()
             throw e
         } catch (e: Exception) {
             ShareNotifications.cancelProgress(this)
             val msg = e.message ?: getString(R.string.nothing_to_read)
             // The player plays the error sound itself when it shows the error.
-            if (showInPlayer) c.reader.showError(msg) else c.cues.playError()
+            if (showInPlayer && command != null) c.reader.clearPreparing(command, msg) else c.cues.playError()
             toast(msg)
             val link = request.linkUrl()
             when {

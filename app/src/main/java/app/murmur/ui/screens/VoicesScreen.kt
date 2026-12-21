@@ -118,11 +118,11 @@ fun VoicesScreen(onDone: () -> Unit, onDownloads: () -> Unit) {
     var previewing by remember { mutableStateOf<String?>(null) }
     var previewJob by remember { mutableStateOf<Job?>(null) }
     // An article that was playing when a sample started; it plays again when this screen closes.
-    var pausedForPreview by remember { mutableStateOf(false) }
+    var resumeAfterPreview by remember { mutableStateOf<(() -> Unit)?>(null) }
     DisposableEffect(Unit) {
         onDispose {
             previewJob?.cancel()
-            if (pausedForPreview) c.reader.play()
+            resumeAfterPreview?.invoke()
         }
     }
 
@@ -152,8 +152,7 @@ fun VoicesScreen(onDone: () -> Unit, onDownloads: () -> Unit) {
         previewing = null
         if (stopOnly) return
         if (c.reader.isBusy()) {
-            c.reader.pause()
-            pausedForPreview = true
+            resumeAfterPreview = c.reader.pauseForPreview()
         }
         previewing = voice.id
         previewJob = scope.launch {

@@ -285,16 +285,13 @@ private fun ReaderScreenBody(
 
     // Start at the saved place: where listening stopped or reading left off.
     // Placed again on coming back from reader mode, where the place may have moved.
-    var placed by remember(docId) { mutableStateOf(false) }
-    LaunchedEffect(layout != null) {
+    LaunchedEffect(current) {
         val l = layout ?: return@LaunchedEffect
-        if (placed) return@LaunchedEffect
-        placed = true
         // Reader mode paused the article just now, so it starts where the voice was.
         if (initialFind != null || (listening && !readerMode)) return@LaunchedEffect
         val index = if (inPlayer != null) state.currentIndex else c.library.progressOf(current!!.docId)
         val row = l.second.getOrNull(index) ?: 0
-        if (row > 0) listState.scrollToItem(row)
+        listState.scrollToItem(row)
     }
 
     // In reader mode, the sentence at the top of the screen becomes the place to continue from,
@@ -610,7 +607,8 @@ private fun ReaderScreenBody(
                                     })
                                 }
                             }
-                            if (meta != null && hasOriginal(context, meta)) {
+                            val originalAvailable = meta != null && hasOriginal(context, meta)
+                            if (meta != null && originalAvailable) {
                                 DropdownMenuItem(text = { Text("Open original") }, onClick = {
                                     menuOpen = false
                                     openOriginal(context, meta)
@@ -622,23 +620,33 @@ private fun ReaderScreenBody(
                                     detailsId = meta.id
                                 })
                             }
-                            if (meta != null && meta.source.startsWith("http")) {
-                                if (meta.isWeb) {
-                                    DropdownMenuItem(text = { Text("Reload") }, onClick = {
+                            if (meta != null && (meta.isWeb || meta.hasSavedPdf && originalAvailable)) {
+                                DropdownMenuItem(
+                                    text = { Text(if (meta.hasSavedPdf) "Refresh PDF text" else "Reload") },
+                                    enabled = !reloading,
+                                    onClick = {
                                         menuOpen = false
                                         reloading = true
                                         scope.launch {
                                             try {
                                                 val (outcome, index) = c.imports.reload(meta.id)
-                                                reader.replaceDocument(meta.id, outcome.document, index)
+                                                val updated = outcome.document
+                                                reader.replaceDocument(meta.id, updated, index)
+                                                if (readingCopy?.docId == meta.id) {
+                                                    readingCopy = withContext(Dispatchers.Default) {
+                                                        ReaderContent(meta.id, updated, SentenceSegmenter().segment(updated))
+                                                    }
+                                                }
                                             } catch (e: Exception) {
-                                                Toast.makeText(context, e.message ?: "Couldn't reload the article", Toast.LENGTH_LONG).show()
+                                                Toast.makeText(context, e.message ?: "Couldn't refresh the text", Toast.LENGTH_LONG).show()
                                             } finally {
                                                 reloading = false
                                             }
                                         }
-                                    })
-                                }
+                                    },
+                                )
+                            }
+                            if (meta != null && meta.source.startsWith("http")) {
                                 DropdownMenuItem(text = { Text("Sign in to site") }, onClick = {
                                     menuOpen = false
                                     context.startActivity(SiteSignInActivity.intent(context, meta.source, meta.id))
@@ -855,9 +863,8 @@ private fun ReaderScreenBody(
             speed = state.speed,
             onPick = { chapter ->
                 chaptersOpen = false
-                if (listening) {
-                    reader.seekToChapter(chapter)
-                } else {
+                if (inPlayer != null && !readerMode) reader.seekToChapter(chapter)
+                if (!listening) {
                     val segment = current.segments.firstOrNull { it.chapter >= chapter }
                     val row = segment?.let { layout?.second?.getOrNull(it.index) }
                     if (row != null) scope.launch { listState.scrollToItem(row) }

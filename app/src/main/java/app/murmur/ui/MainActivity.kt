@@ -282,11 +282,15 @@ class MainActivity : ComponentActivity() {
     /** "Open with Murmur" for PDF/EPUB files: import, show the reader and start reading. */
     fun importAndPlay(uri: Uri, mime: String?, sender: String? = null) {
         val c = container
+        val command = c.reader.beginSelection()
         lifecycleScope.launch {
             try {
                 val outcome = c.imports.withOrigin(Origin.OPENED, sender) { c.imports.save(c.importer.fromUri(uri, mime)) }
-                c.reader.open(outcome.meta.id, outcome.document, startIndex = 0, autoplay = c.voices.hasAnyInstalled())
-                pendingRoute.value = ROUTE_NOW_PLAYING
+                val opened = c.reader.open(
+                    outcome.meta.id, outcome.document, startIndex = 0,
+                    autoplay = c.voices.hasAnyInstalled(), command = command,
+                )
+                if (opened) pendingRoute.value = ROUTE_NOW_PLAYING
             } catch (e: Exception) {
                 Toast.makeText(this@MainActivity, e.message ?: "Couldn't open file", Toast.LENGTH_LONG).show()
             }

@@ -301,6 +301,7 @@ private fun StatusLine(state: ReaderState, content: ReaderContent?, showDetails:
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        state.interruptedAt != null -> Text("Waiting for audio", style = MaterialTheme.typography.bodySmall)
         state.playWhenReady && state.buffering -> PreparingAudio(Modifier.padding(top = 2.dp))
         showDetails -> {
             val parts = listOfNotNull(

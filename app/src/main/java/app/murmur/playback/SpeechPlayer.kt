@@ -56,6 +56,10 @@ class SpeechPlayer(private val reader: Reader, private val settings: Settings, s
         val builder = State.Builder()
             .setAvailableCommands(commands)
             .setPlayWhenReady(s.playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlaybackSuppressionReason(
+                if (s.interruptedAt != null) Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+                else Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+            )
             .setPlaybackParameters(PlaybackParameters(s.speed))
             .setSeekBackIncrementMs(settings.rewindSeconds.value * 1000L)
             .setSeekForwardIncrementMs(SKIP_MS)
@@ -66,6 +70,7 @@ class SpeechPlayer(private val reader: Reader, private val settings: Settings, s
 
         val subtitle = when {
             s.error != null -> s.error
+            s.interruptedAt != null -> "Waiting for audio"
             s.playWhenReady && s.buffering -> "Preparing audio…"
             s.segmentCount > 0 && content != null -> {
                 val total = content.charOffsets.last()
