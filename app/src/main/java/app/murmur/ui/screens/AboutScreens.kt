@@ -107,7 +107,7 @@ fun PrivacyScreen(onBack: () -> Unit) {
                 Triple("Reading aloud", "Text is turned into speech on your phone. No text or audio is sent anywhere.", null),
                 Triple(
                     "Your library",
-                    "Articles, documents, reading progress and settings are stored only on your phone, and in your phone's backup if backup is on.",
+                    "Articles, documents, reading progress and settings are stored only on your phone, and in your phone's backup if backup is on. To leave the library out of the backup, turn off Back up library in Settings › Library.",
                     null,
                 ),
                 Triple(

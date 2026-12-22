@@ -320,7 +320,7 @@ private fun WelcomeIntro() {
         )
         Spacer(Modifier.height(28.dp))
         GlassCard {
-            FeatureRow(Icons.Outlined.Lock, "Private", "Nothing you read leaves your phone.")
+            FeatureRow(Icons.Outlined.Lock, "Private", "Reading is done entirely on your phone.")
             FeatureRow(Icons.Outlined.Headphones, "Works in the background", "Keep listening with the screen off or in other apps.")
         }
     }

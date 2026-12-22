@@ -96,12 +96,16 @@ data class ReadingRule(
 
 /** Small preference store exposing each value as a StateFlow for Compose. */
 class Settings(context: Context) {
-    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE).also {
+    private val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).also {
         // Left over from when Murmur was also a system TTS engine.
         it.edit { remove("system_voice") }
         // Left over from when Google voices had to be turned on; they're now offered when available.
         it.edit { remove("google_voices") }
+        // Moved to its own file, below.
+        it.edit { remove(KEY_CLIPBOARD_DISMISSED) }
     }
+    /** Kept apart from the settings, which are backed up even with Back up library off: it holds a link. */
+    private val clipboardPrefs = context.getSharedPreferences("clipboard", Context.MODE_PRIVATE)
 
     private val _voice = MutableStateFlow(migrateVoiceId(prefs.getString(KEY_VOICE, null)))
     /** Id of the selected voice, e.g. "sherpa:kokoro-en-v0_19#1" or "mlkit:en-us-x-star02". */
@@ -228,6 +232,11 @@ class Settings(context: Context) {
     val keepScreenOn: StateFlow<Boolean> = _keepScreenOn.asStateFlow()
     fun setKeepScreenOn(on: Boolean) = putBool(KEY_KEEP_SCREEN_ON, on, _keepScreenOn)
 
+    private val _backUpLibrary = MutableStateFlow(prefs.getBoolean(KEY_BACK_UP_LIBRARY, true))
+    /** Include the library in the phone's online backup; read by [app.murmur.backup.LibraryBackupAgent]. */
+    val backUpLibrary: StateFlow<Boolean> = _backUpLibrary.asStateFlow()
+    fun setBackUpLibrary(on: Boolean) = putBool(KEY_BACK_UP_LIBRARY, on, _backUpLibrary)
+
     fun extractOptions() = ExtractOptions(
         headingsAsChapters = headingsAsChapters.value,
         spokenIntro = spokenIntro.value,
@@ -345,8 +354,8 @@ class Settings(context: Context) {
 
     /** The clipboard link last dismissed in the library, by URL key. */
     var dismissedClipboardKey: String?
-        get() = prefs.getString(KEY_CLIPBOARD_DISMISSED, null)
-        set(value) = prefs.edit { putString(KEY_CLIPBOARD_DISMISSED, value) }
+        get() = clipboardPrefs.getString(KEY_CLIPBOARD_DISMISSED, null)
+        set(value) = clipboardPrefs.edit { putString(KEY_CLIPBOARD_DISMISSED, value) }
 
     private fun putBool(key: String, on: Boolean, flow: MutableStateFlow<Boolean>) {
         flow.value = on
@@ -422,6 +431,9 @@ class Settings(context: Context) {
         private const val KEY_TEXT_SIZE = "reader_text_size"
         private const val KEY_READER_FONT = "reader_font"
         private const val KEY_LINE_SPACING = "reader_line_spacing"
+        /** The settings' preferences file. */
+        const val FILE = "settings"
+        const val KEY_BACK_UP_LIBRARY = "back_up_library"
         private const val KEY_KEEP_SCREEN_ON = "reader_keep_screen_on"
         private const val KEY_READING_COLORS = "reader_colors"
         private const val KEY_READER_MARGINS = "reader_margins"

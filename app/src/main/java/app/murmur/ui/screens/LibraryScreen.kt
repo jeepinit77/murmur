@@ -466,7 +466,7 @@ fun LibraryScreen(
                 Card(Modifier.fillMaxWidth().padding(16.dp).clickable(onClick = onVoices)) {
                     Column(Modifier.padding(16.dp)) {
                         Text("Download a voice to get started", style = MaterialTheme.typography.titleMedium)
-                        Text("Voices run entirely on your phone. Nothing you read leaves the device.")
+                        Text("Reading is done entirely on your phone.")
                     }
                 }
             }

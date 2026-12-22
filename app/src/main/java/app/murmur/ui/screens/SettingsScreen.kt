@@ -117,7 +117,7 @@ fun SettingsScreen(
                     onPage(SettingsPage.READING)
                 },
                 Category(Icons.Outlined.Share, "Sharing", "What happens when you share to Murmur") { onPage(SettingsPage.SHARING) },
-                Category(Icons.Outlined.LibraryBooks, "Library", "Export or import your library") { onPage(SettingsPage.LIBRARY) },
+                Category(Icons.Outlined.LibraryBooks, "Library", "Backup, export and import") { onPage(SettingsPage.LIBRARY) },
                 Category(Icons.Outlined.Notifications, "Notification reading", "Hear notifications automatically or tap to listen later.", onNotificationReading),
             )
             CategoryGroup(
@@ -436,6 +436,8 @@ internal fun TablesSetting() {
 private fun LibrarySettings() {
     val context = LocalContext.current
     val library = context.container.library
+    val settings = context.container.settings
+    val backUp by settings.backUpLibrary.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -455,6 +457,14 @@ private fun LibrarySettings() {
             }.onSuccess { n -> toast(if (n == 0) "Everything in that file is already in your library" else if (n == 1) "Added 1 item" else "Added $n items") }
                 .onFailure { toast(it.message ?: "Couldn't import the library") }
         }
+    }
+    SettingsGroup {
+        SwitchRow(
+            title = "Back up library",
+            description = "Includes the text of saved items",
+            checked = backUp,
+            onChange = settings::setBackUpLibrary,
+        )
     }
     SettingsGroup(note = "Export saves every item, its reading progress and Done state to one file, to keep or move to another phone. Import adds the items from such a file; items already in your library are skipped.") {
         ActionRow("Export library") { export.launch("Murmur library ${java.time.LocalDate.now()}.zip") }

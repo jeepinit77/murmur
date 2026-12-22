@@ -66,6 +66,7 @@ The build reads the key from Gradle properties or environment variables ([app/bu
 ### Backup rules — Done
 The manifest allows backup but has no rules, so downloaded voices (30–330 MB each, in `files/voices`) count toward Android's 25 MB cloud backup limit. Once that limit is exceeded, Android skips the backup completely, so the library and settings probably aren't backed up today.
 - Exclude `voices/` and `site-icons/` from cloud backup (`dataExtractionRules` for Android 12+, `fullBackupContent` for older versions)
+- **Back up library** (Settings › Library, on by default): when off, only the settings go into the phone's online backup. A direct transfer to a new phone still copies the library.
 - Decide whether device-to-device transfer, which has no size limit, should copy voices
 
 ### Library export and import — Done
@@ -79,7 +80,7 @@ Today it's one paragraph ([SettingsScreen.kt](app/src/main/java/app/murmur/ui/sc
 - Privacy policy (see below)
 
 ### Privacy policy — Planned
-Required for the Play Store, especially with notification access and internet access. Short, since nothing leaves the phone: what's fetched (web pages, site icons, voice downloads) and that notification text is kept in memory only.
+Required for the Play Store, especially with notification access and internet access. Short, since reading is done entirely on the phone: what's fetched (web pages, site icons, voice downloads) that the library is in the phone's backup unless **Back up library** is off, and that notification text is kept in memory only.
 
 ### Send feedback — Done
 There's no crash reporting, which fits the no-tracking promise, but also no way to report a problem.

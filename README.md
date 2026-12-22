@@ -1,6 +1,6 @@
 # Murmur
 
-A free, open-source read-aloud app for Pixel (and other Android 10+) phones, using **on-device neural voices**. No accounts, ads, cloud or subscriptions. Nothing you read leaves the phone.
+A free, open-source read-aloud app for Pixel (and other Android 10+) phones, using **on-device neural voices**. No accounts, ads or subscriptions. Reading is done entirely on the phone.
 
 ## Features
 
@@ -16,6 +16,7 @@ A free, open-source read-aloud app for Pixel (and other Android 10+) phones, usi
 - **Reader mode**: full-screen reading with a choice of font, colors, spacing and margins.
 - **Notification reading** (off by default): reads new notifications from the apps you choose, automatically or when you tap Play. Notification text is never saved.
 - **Library export and import**: saves the library, with reading progress, to a file that another phone can import. Original files aren't included.
+- **Backup**: the library and settings are part of the phone's own backup. **Back up library** in Settings leaves the library out.
 - **Background playback** through a Media3 `MediaSessionService`, with lock-screen, Bluetooth and Android Auto controls, audio-focus handling, and a pause when headphones are unplugged.
 
 ## Build
