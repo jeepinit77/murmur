@@ -3,16 +3,19 @@
     Android 12+. Voices (30–330 MB each) and site icons can be downloaded again; leaving them out
     keeps the cloud backup under Android's 25 MB limit, so the library and settings are backed up.
     A phone-to-phone transfer has no size limit, but voices are still left out to keep it quick.
+    Website sign-ins (cookies and site storage, in app_webview) never leave the phone.
 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="voices/" />
         <exclude domain="file" path="site-icons/" />
+        <exclude domain="root" path="app_webview/" />
         <!-- Imported PDFs and images can be large; the extracted text is backed up. -->
         <exclude domain="file" path="originals/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="voices/" />
         <exclude domain="file" path="site-icons/" />
+        <exclude domain="root" path="app_webview/" />
     </device-transfer>
 </data-extraction-rules>

@@ -4,4 +4,5 @@
     <exclude domain="file" path="voices/" />
     <exclude domain="file" path="site-icons/" />
     <exclude domain="file" path="originals/" />
+    <exclude domain="root" path="app_webview/" />
 </full-backup-content>

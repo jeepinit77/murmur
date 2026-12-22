@@ -66,6 +66,7 @@ The build reads the key from Gradle properties or environment variables ([app/bu
 ### Backup rules — Done
 The manifest allows backup but has no rules, so downloaded voices (30–330 MB each, in `files/voices`) count toward Android's 25 MB cloud backup limit. Once that limit is exceeded, Android skips the backup completely, so the library and settings probably aren't backed up today.
 - Exclude `voices/` and `site-icons/` from cloud backup (`dataExtractionRules` for Android 12+, `fullBackupContent` for older versions)
+- Website sign-ins are never backed up or transferred.
 - **Back up library** (Settings › Library, on by default): when off, only the settings go into the phone's online backup. A direct transfer to a new phone still copies the library.
 - Decide whether device-to-device transfer, which has no size limit, should copy voices
 
