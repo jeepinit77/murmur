@@ -795,7 +795,7 @@ private fun ReaderScreenBody(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        SlimSlider(
+                        PositionSlider(
                             value = dragging ?: progress,
                             onValueChange = { f ->
                                 dragging = f

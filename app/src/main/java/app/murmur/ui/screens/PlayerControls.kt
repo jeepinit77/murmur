@@ -357,8 +357,7 @@ private fun ExpandedControls(
 
         if (state.segmentCount > 1) {
             var dragging by remember { mutableStateOf<Float?>(null) }
-            val interaction = remember { MutableInteractionSource() }
-            Slider(
+            PositionSlider(
                 value = dragging ?: state.currentIndex.toFloat(),
                 onValueChange = { dragging = it },
                 onValueChangeFinished = {
@@ -366,17 +365,6 @@ private fun ExpandedControls(
                     dragging = null
                 },
                 valueRange = 0f..(state.segmentCount - 1).toFloat(),
-                interactionSource = interaction,
-                thumb = { SliderDefaults.Thumb(interaction, thumbSize = DpSize(4.dp, 24.dp)) },
-                track = {
-                    SliderDefaults.Track(
-                        sliderState = it,
-                        modifier = Modifier.height(6.dp),
-                        drawStopIndicator = null,
-                        thumbTrackGapSize = 4.dp,
-                        trackInsideCornerSize = 2.dp,
-                    )
-                },
                 modifier = Modifier.padding(top = 4.dp).semantics {
                     contentDescription = "Position"
                     stateDescription = "${percentDone(content, dragging?.roundToInt() ?: state.currentIndex, state.segmentCount)} percent"
