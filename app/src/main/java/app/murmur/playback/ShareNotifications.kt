@@ -10,6 +10,7 @@ import androidx.core.app.NotificationCompat
 import app.murmur.MurmurApp
 import app.murmur.R
 import app.murmur.library.DocMeta
+import app.murmur.share.RetrySaveReceiver
 import app.murmur.ui.MainActivity
 import app.murmur.web.SiteSignInActivity
 
@@ -53,10 +54,12 @@ object ShareNotifications {
     /** "Couldn't import page", with Retry, Open in browser and (when the site asks) Sign in. */
     fun showError(context: Context, request: SpeakRequest, message: String, url: String, needsSignIn: Boolean) {
         val id = idFor(url)
-        val retryIntent = PlaybackService.speakIntent(context, request).putExtra(EXTRA_DISMISS, id)
-        val retry = PendingIntent.getForegroundService(
-            context, id, retryIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val retry = if (request.action == ShareAction.SAVE) {
+            PendingIntent.getBroadcast(context, id, RetrySaveReceiver.intent(context, request, id), flags)
+        } else {
+            PendingIntent.getForegroundService(context, id, PlaybackService.speakIntent(context, request).putExtra(EXTRA_DISMISS, id), flags)
+        }
         val b = builder(context)
             .setContentTitle(context.getString(R.string.import_failed))
             .setContentText(message)

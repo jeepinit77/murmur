@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import app.murmur.container
+import app.murmur.library.refreshItem
 import app.murmur.ui.theme.MurmurTheme
 import kotlinx.coroutines.launch
 
@@ -122,8 +123,7 @@ class SiteSignInActivity : ComponentActivity() {
             Toast.makeText(this, "Reloading article", Toast.LENGTH_SHORT).show()
             c.appScope.launch {
                 try {
-                    val (outcome, index) = c.imports.reload(reloadId)
-                    c.reader.replaceDocument(reloadId, outcome.document, index)
+                    c.refreshItem(reloadId)
                 } catch (e: Exception) {
                     Toast.makeText(applicationContext, e.message ?: "Couldn't reload the article", Toast.LENGTH_LONG).show()
                 }

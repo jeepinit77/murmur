@@ -63,10 +63,31 @@ data class DocMeta(
     /** The name of the app it was shared from, when Android said which one. */
     val sharedFrom: String? = null,
 ) {
-    val isWeb: Boolean get() = kind == Importer.KIND_WEB && source.startsWith("http")
+    /** Came from a web address, whatever its format (a linked PDF or text file too). It can be loaded again from there. */
+    val isWeb: Boolean get() = isWebAddress(source)
+    val type: ItemType get() = ItemType.of(kind, source)
     val hasSavedPdf: Boolean get() = kind == Importer.KIND_PDF && original != null
     val hasSavedImage: Boolean get() = kind == Importer.KIND_IMAGE && original != null
 }
+
+/** What an item is, for its icon, the Type filter and Details. */
+enum class ItemType {
+    WEB, PDF, EPUB, IMAGE, TEXT;
+
+    companion object {
+        fun of(kind: String, source: String): ItemType = when {
+            kind == Importer.KIND_PDF -> PDF
+            kind == Importer.KIND_EPUB -> EPUB
+            kind == Importer.KIND_IMAGE -> IMAGE
+            // A plain-text page is still a web page.
+            kind == Importer.KIND_WEB || isWebAddress(source) -> WEB
+            else -> TEXT
+        }
+    }
+}
+
+/** True for a web address; false for a file name, even one like "http-notes.txt". */
+fun isWebAddress(source: String): Boolean = source.startsWith("http://") || source.startsWith("https://")
 
 /** A library search result. [snippet] and [count] describe matches in the text, when searched. */
 data class SearchHit(val meta: DocMeta, val titleMatch: Boolean, val snippet: Snippet?, val count: Int)
@@ -356,8 +377,9 @@ class LibraryStore(context: Context, private val scope: CoroutineScope) {
             _lastListened.update { it + (id to now) }
             listenedPrefs.edit { putLong(id, now) }
         }
-        // Listening to a finished item again moves it back to Reading, keeping the new place.
-        if (segmentIndex > 0 && id in _finished.value) markFinished(id, false)
+        // Listening to a finished item again moves it back to Reading, keeping the new place. Moving
+        // the place silently doesn't: scrolling back after reaching the end leaves it Done.
+        if (listened && segmentIndex > 0 && id in _finished.value) markFinished(id, false)
     }
 
     /** Marks an item as done or not, starting it from the beginning next time either way. */

@@ -497,8 +497,7 @@ private fun DownloadRow(c: AppContainer, d: Download, isInstalled: Boolean, shap
                 busy -> IconButton(onClick = { source.cancelDownload(pkg) }) {
                     Icon(Icons.Filled.Close, contentDescription = "Cancel download")
                 }
-                isInstalled && pkg.canDelete -> TextButton(onClick = onDelete) { Text("Delete") }
-                isInstalled -> Unit
+                isInstalled -> TextButton(onClick = onDelete) { Text("Delete") }
                 else -> FilledTonalButton(
                     onClick = { source.download(d.voices.first()) },
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),

@@ -326,7 +326,7 @@ private fun WelcomeIntro() {
     }
 }
 
-/** A download offered on the Voice page. */
+/** A download offered on the Voice page. [reason] is its highlight, the same as on Download voices. */
 private class VoiceChoice(val pkg: VoicePackage, val voices: List<Voice>, val reason: String)
 
 /**
@@ -347,8 +347,8 @@ private fun voiceChoices(all: List<Voice>): List<VoiceChoice> {
     val google = packages.firstOrNull { (_, v) -> v.first().engine == "Google" && v.any { it.language == country } }
         ?: packages.firstOrNull { (_, v) -> v.first().engine == "Google" }
     return listOfNotNull(
-        quick?.let { VoiceChoice(it.first, it.second, "Small download, starts quickly") },
-        best?.takeIf { it.first.id != quick?.first?.id }?.let { VoiceChoice(it.first, it.second, "Most natural, larger download") },
+        quick?.let { VoiceChoice(it.first, it.second, it.first.highlight) },
+        best?.takeIf { it.first.id != quick?.first?.id }?.let { VoiceChoice(it.first, it.second, it.first.highlight) },
         google?.let { VoiceChoice(it.first, it.second, "Uses Google's speech app on this phone") },
     )
 }
@@ -404,7 +404,9 @@ private fun VoicePage(chosen: String?, onChoose: (String) -> Unit) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Text(choice.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            if (choice.reason.isNotBlank()) {
+                                Text(choice.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            }
                         }
                         if (isInstalled(choice)) {
                             Icon(Icons.Filled.Check, "Downloaded", tint = MaterialTheme.colorScheme.primary)
@@ -564,7 +566,7 @@ private fun NotificationsPage(granted: Boolean, onAskPermission: () -> Unit) {
                 Column(Modifier.padding(start = 66.dp, end = 16.dp, bottom = 8.dp)) {
                     if (hasAccess) {
                         Text(
-                            "Next, choose the apps in Settings › Read Notifications. Apps are listed there after they send a notification.",
+                            "Next, choose the apps in Settings › Notification reading. Apps are listed there after they send a notification.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

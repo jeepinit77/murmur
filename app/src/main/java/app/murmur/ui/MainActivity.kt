@@ -53,6 +53,7 @@ import app.murmur.ui.screens.VoiceCreditsScreen
 import app.murmur.ui.screens.WelcomeScreen
 import app.murmur.ui.screens.VoicesScreen
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -289,6 +290,7 @@ class MainActivity : ComponentActivity() {
         val c = container
         val command = c.reader.beginSelection()
         lifecycleScope.launch {
+            val loading = c.workingSounds.documentLoad()
             try {
                 val outcome = try {
                     c.imports.withOrigin(Origin.OPENED, sender) { c.imports.save(c.importer.fromUri(uri, mime)) }
@@ -300,6 +302,7 @@ class MainActivity : ComponentActivity() {
                     val meta = id?.let { c.library.meta(it) }
                     val doc = meta?.let { c.library.load(it.id) }
                     if (meta == null || doc == null) {
+                        c.cues.playError()
                         Toast.makeText(this@MainActivity, R.string.file_access_ended, Toast.LENGTH_LONG).show()
                         return@launch
                     }
@@ -311,8 +314,13 @@ class MainActivity : ComponentActivity() {
                     autoplay = c.voices.hasAnyInstalled(), command = command,
                 )
                 if (opened) pendingRoute.value = ROUTE_NOW_PLAYING
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                c.cues.playError()
                 Toast.makeText(this@MainActivity, e.message ?: "Couldn't open file", Toast.LENGTH_LONG).show()
+            } finally {
+                loading.close()
             }
         }
     }

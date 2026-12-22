@@ -127,6 +127,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import app.murmur.text.SentenceSegmenter
 import kotlinx.coroutines.Dispatchers
+import app.murmur.library.refreshItem
+import app.murmur.library.refreshLabel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
@@ -621,43 +624,34 @@ private fun ReaderScreenBody(
                                     detailsId = meta.id
                                 })
                             }
-                            if (meta != null && (meta.isWeb || (meta.hasSavedPdf || meta.hasSavedImage) && originalAvailable)) {
+                            val refresh = meta?.let { refreshLabel(context, it) }
+                            if (meta != null && refresh != null) {
                                 DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            when {
-                                                meta.hasSavedPdf -> "Refresh PDF text"
-                                                meta.hasSavedImage -> "Refresh image text"
-                                                else -> "Reload"
-                                            },
-                                        )
-                                    },
+                                    text = { Text(refresh) },
                                     enabled = !reloading,
                                     onClick = {
                                         menuOpen = false
                                         reloading = true
                                         scope.launch {
-                                            val loading = c.workingSounds.documentLoad()
                                             try {
-                                                val (outcome, index) = c.imports.reload(meta.id)
-                                                val updated = outcome.document
-                                                reader.replaceDocument(meta.id, updated, index)
+                                                val updated = c.refreshItem(meta.id)
                                                 if (readingCopy?.docId == meta.id) {
                                                     readingCopy = withContext(Dispatchers.Default) {
                                                         ReaderContent(meta.id, updated, SentenceSegmenter().segment(updated))
                                                     }
                                                 }
+                                            } catch (e: CancellationException) {
+                                                throw e
                                             } catch (e: Exception) {
                                                 Toast.makeText(context, e.message ?: "Couldn't refresh the text", Toast.LENGTH_LONG).show()
                                             } finally {
-                                                loading.close()
                                                 reloading = false
                                             }
                                         }
                                     },
                                 )
                             }
-                            if (meta != null && meta.source.startsWith("http")) {
+                            if (meta != null && meta.isWeb) {
                                 DropdownMenuItem(text = { Text("Sign in to site") }, onClick = {
                                     menuOpen = false
                                     context.startActivity(SiteSignInActivity.intent(context, meta.source, meta.id))

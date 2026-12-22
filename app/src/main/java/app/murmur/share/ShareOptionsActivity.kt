@@ -60,7 +60,6 @@ import app.murmur.ui.theme.MurmurTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.io.File
 
 /**
  * The "Murmur" entry in other apps' share menus: a popup over the app you shared from with
@@ -94,7 +93,6 @@ class ShareOptionsActivity : ComponentActivity() {
 
                 fun close() {
                     opening?.cancel()
-                    request.sharedTextFile(this)?.delete()
                     finish()
                 }
 

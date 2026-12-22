@@ -118,7 +118,7 @@ fun SettingsScreen(
                 },
                 Category(Icons.Outlined.Share, "Sharing", "What happens when you share to Murmur") { onPage(SettingsPage.SHARING) },
                 Category(Icons.Outlined.LibraryBooks, "Library", "Export or import your library") { onPage(SettingsPage.LIBRARY) },
-                Category(Icons.Outlined.Notifications, "Read Notifications", "Hear notifications automatically or tap to listen later.", onNotificationReading),
+                Category(Icons.Outlined.Notifications, "Notification reading", "Hear notifications automatically or tap to listen later.", onNotificationReading),
             )
             CategoryGroup(
                 Category(Icons.Outlined.Info, "About", "Murmur ${BuildConfig.VERSION_NAME}") { onPage(SettingsPage.ABOUT) },
@@ -178,13 +178,19 @@ private fun PlaybackSettings() {
     val rewind by c.settings.rewindSeconds.collectAsStateWithLifecycle()
     val soundCues by c.settings.soundCues.collectAsStateWithLifecycle()
 
+    // Applied when the drag ends, as in the player, since each change restarts speech.
+    var draggedSpeed by remember { mutableStateOf<Float?>(null) }
     SettingsGroup {
         SliderRow(
-            title = "Reading speed",
-            value = formatSpeed(speed),
-            position = speed,
+            title = "Playback speed",
+            value = formatSpeed(draggedSpeed ?: speed),
+            position = draggedSpeed ?: speed,
             range = Settings.MIN_SPEED..Settings.MAX_SPEED,
-            onChange = { c.reader.setSpeed((it * 20).roundToInt() / 20f) },
+            onChange = { draggedSpeed = (it * 20).roundToInt() / 20f },
+            onChangeFinished = {
+                draggedSpeed?.let(c.reader::setSpeed)
+                draggedSpeed = null
+            },
         )
         SectionDivider(start = 14.dp)
         SliderRow(
@@ -286,11 +292,14 @@ private fun ReadingSettings() {
         ArticleIntroSetting()
         SectionDivider(start = 14.dp)
         ImageCaptionsSetting()
+    }
+
+    // These two apply to every format, not only web articles.
+    SettingsGroup {
+        TablesSetting()
         SectionDivider(start = 14.dp)
         CodeBlocksSetting()
     }
-
-    SettingsGroup { TablesSetting() }
 
     SettingsGroup(
         "Website sign-ins",

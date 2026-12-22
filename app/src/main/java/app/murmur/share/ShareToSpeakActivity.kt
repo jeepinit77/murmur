@@ -27,8 +27,9 @@ import app.murmur.ui.MainActivity
  *
  * This activity never draws anything: it turns the incoming intent into a [SpeakRequest],
  * starts [PlaybackService] as a foreground service (allowed because we are momentarily the
- * foreground app), and finishes in the same frame, leaving the user in the app they shared
- * from. The media notification then provides pause/skip controls.
+ * foreground app), and finishes, leaving the user in the app they shared from. A shared file is
+ * copied first, so the see-through screen stays until that's done. The media notification then
+ * provides pause/skip controls.
  */
 class ShareToSpeakActivity : Activity() {
 

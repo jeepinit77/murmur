@@ -145,6 +145,26 @@ class LibraryRestoreTest {
         assertEquals(heard, store.lastListened.value.getValue("a"))
     }
 
+    @Test fun onlyListeningMovesADoneItemBackToReading() = runBlocking {
+        store.importFrom(export(index(meta("a")), document("a", "One. Two. Three.")))
+        store.setFinished("a", true)
+        store.setProgress("a", 1, listened = false) // Scrolled back up after reaching the end.
+        assertTrue("a" in store.finished.value)
+        store.setProgress("a", 2, listened = true)
+        assertFalse("a" in store.finished.value)
+    }
+
+    @Test fun anythingFromAWebAddressCanBeReloaded() {
+        fun item(source: String, kind: String) = DocMeta("x", "x", source = source, kind = kind, addedAt = 1, segmentCount = 1)
+        val pdf = item("https://example.com/paper.pdf", Importer.KIND_PDF)
+        assertTrue(pdf.isWeb)
+        assertEquals(ItemType.PDF, pdf.type)
+        assertEquals(ItemType.WEB, item("https://example.com/notes.txt", Importer.KIND_TEXT).type)
+        val file = item("http-notes.txt", Importer.KIND_TEXT)
+        assertFalse(file.isWeb)
+        assertEquals(ItemType.TEXT, file.type)
+    }
+
     private class FakePrefs : SharedPreferences {
         val values = HashMap<String, Any?>()
         override fun getAll(): MutableMap<String, *> = values

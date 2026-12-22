@@ -78,7 +78,7 @@ fun LicensesScreen(onBack: () -> Unit) {
         NoticeRows(NOTICES.map { Triple(it.name, it.author, it.license) })
         if (BuildConfig.FLAVOR == "play") {
             SettingsNote(
-                "Google voices and table summaries use Google's ML Kit, which is covered by the Google APIs Terms of Service and ML Kit Terms.",
+                "Google voices, table summaries and text recognition use Google's ML Kit, which is covered by the Google APIs Terms of Service and ML Kit Terms.",
             )
         }
     }
@@ -122,8 +122,8 @@ fun PrivacyScreen(onBack: () -> Unit) {
                 ),
                 if (google) {
                     Triple(
-                        "Google voices, table summaries and scanned PDFs",
-                        "These use Google's on-device ML Kit. Text stays on your phone, but ML Kit sends Google anonymous usage and diagnostic data.",
+                        "Google voices, table summaries and text recognition",
+                        "These use Google's on-device ML Kit. Text recognition reads scanned PDFs, photos and screenshots. Text and images stay on your phone, but ML Kit sends Google anonymous usage and diagnostic data.",
                         null,
                     )
                 } else {

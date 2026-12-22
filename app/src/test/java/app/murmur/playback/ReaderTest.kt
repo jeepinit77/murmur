@@ -363,4 +363,63 @@ class ReaderTest {
             verify(library).setProgress("a", 2, true)
         }
     }
+
+    @Test fun deletingThePlayingItemMovesToTheNextAndKeepsTheQueueAndTimer() = checkPlayback {
+        `when`(library.load("b")).thenReturn(article("Bravo."))
+        reader.enqueue("b")
+        reader.enqueue("c")
+        reader.enqueue("d")
+        reader.setSleepTimer(30)
+        val undo = reader.removeItems(setOf("a", "c"))
+        assertNotNull(state.sleepAtElapsed)
+        reader.setSleepTimer(null) // Waiting below would run the test's clock through it.
+        reader.state.first { it.docId == "b" && it.isPlaying }
+        assertEquals(listOf("d"), state.queuedIds)
+        undo() // "b" is playing now, so only the queue is put back.
+        runCurrent()
+        assertEquals("b", state.docId)
+        assertEquals(listOf("c", "d"), state.queuedIds)
+    }
+
+    @Test fun deletingTheOnlyItemClosesThePlayerAndUndoBringsItBackPaused() = checkPlayback {
+        `when`(library.load("a")).thenReturn(article("Alpha."))
+        reader.setSleepTimer(30)
+        val undo = reader.removeItems(setOf("a"))
+        assertNull(state.docId)
+        assertNull(state.sleepAtElapsed)
+        undo()
+        reader.state.first { it.docId == "a" }
+        assertFalse(state.playWhenReady)
+    }
+
+    @Test fun deletingAQueuedItemLeavesPlaybackAlone() = checkPlayback {
+        reader.enqueue("b")
+        val undo = reader.removeItems(setOf("b"))
+        assertTrue(state.isPlaying)
+        assertTrue(state.queuedIds.isEmpty())
+        undo()
+        assertEquals(listOf("b"), state.queuedIds)
+        assertEquals(1, spoken.size)
+    }
+
+    @Test fun settingTheSameSpeedDoesNotRestartTheSentence() = checkPlayback {
+        reader.setSpeed(1f)
+        runCurrent()
+        assertEquals(1, spoken.size)
+    }
+
+    @Test fun pausesShortenOnlyAboveTheFastestModelSpeed() {
+        assertEquals(400L, Reader.heardPauseMs(400, 0.5f))
+        assertEquals(400L, Reader.heardPauseMs(400, 1.6f))
+        assertEquals(200L, Reader.heardPauseMs(400, 3.2f))
+    }
+
+    @Test fun timeLeftNeverShowsSixtyMinutes() {
+        fun left(minutes: Double) = timeLeft((minutes * 60 * Reader.CHARS_PER_SECOND).toInt(), 1f)
+        assertEquals("Less than 1 min left", left(0.5))
+        assertEquals("59 min left", left(59.2))
+        assertEquals("1 hr left", left(59.8))
+        assertEquals("1 hr 5 min left", left(65.0))
+        assertEquals("2 hr left", left(119.7))
+    }
 }

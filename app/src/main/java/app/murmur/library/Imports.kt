@@ -128,7 +128,7 @@ class Imports(
     }
 
     /**
-     * Rebuilds a saved PDF or image or fetches a web article again, keeping its place in the library
+     * Rebuilds a saved PDF or image, or fetches anything that came from a web address again, keeping its place in the library
      * and the listening position. Returns the new segment index to continue from.
      */
     suspend fun reload(id: String, onStage: (String) -> Unit = {}): Pair<Outcome, Int> {

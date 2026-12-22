@@ -16,8 +16,6 @@ data class VoicePackage(
     val description: String,
     /** Short reason to pick this download, e.g. "Most natural" or "Fast to start". */
     val highlight: String,
-    /** False when another app manages the download (Google voices). */
-    val canDelete: Boolean,
 )
 
 /** One selectable voice, from any [VoiceSource]. */
@@ -83,13 +81,13 @@ interface PcmVoiceSource : VoiceSource {
     suspend fun synthesize(voice: Voice, text: String, speed: Float): Audio
 }
 
-/** Plays audio itself (Google voices, which play through Google's speech app). */
 /**
  * A failure that is likely to clear up if the same sentence is tried again, such as the speech
  * engine still settling after it was stopped for an interruption.
  */
 class TransientSpeechException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
+/** Plays audio itself (Google voices, which play through Google's speech app). */
 interface PlayingVoiceSource : VoiceSource {
     /**
      * Speaks [text] at [speed] (1 = normal) and returns when it has finished. [onStart] is called

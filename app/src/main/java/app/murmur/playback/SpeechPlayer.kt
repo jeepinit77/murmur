@@ -62,7 +62,7 @@ class SpeechPlayer(private val reader: Reader, private val settings: Settings, s
             )
             .setPlaybackParameters(PlaybackParameters(s.speed))
             .setSeekBackIncrementMs(settings.rewindSeconds.value * 1000L)
-            .setSeekForwardIncrementMs(SKIP_MS)
+            .setSeekForwardIncrementMs(settings.rewindSeconds.value * 1000L)
 
         if (s.docId == null) {
             return builder.setPlaybackState(Player.STATE_IDLE).setPlaylist(emptyList()).build()
@@ -124,9 +124,8 @@ class SpeechPlayer(private val reader: Reader, private val settings: Settings, s
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
         val content = reader.content.value
         when (seekCommand) {
-            Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> reader.next()
-            Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> reader.previous()
-            Player.COMMAND_SEEK_FORWARD -> reader.skipSeconds((SKIP_MS / 1000).toInt())
+            // Next and previous never get here: SessionPlayer handles them.
+            Player.COMMAND_SEEK_FORWARD -> reader.skipSeconds(settings.rewindSeconds.value)
             Player.COMMAND_SEEK_BACK -> reader.skipSeconds(-settings.rewindSeconds.value)
             else -> if (content != null && positionMs != C.TIME_UNSET) {
                 reader.seekTo(content.indexForChar(charsForMs(positionMs)))
@@ -145,10 +144,6 @@ class SpeechPlayer(private val reader: Reader, private val settings: Settings, s
     private fun msForChars(chars: Int): Long = (chars * 1000f / Reader.CHARS_PER_SECOND).toLong()
 
     private fun charsForMs(ms: Long): Int = (ms * Reader.CHARS_PER_SECOND / 1000f).toInt()
-
-    companion object {
-        private const val SKIP_MS = 15_000L
-    }
 }
 
 /**
@@ -168,9 +163,12 @@ class SessionPlayer(player: SpeechPlayer, private val reader: Reader) : Forwardi
 /** "12 min left" for [chars] of text still to read at [speed]. */
 fun timeLeft(chars: Int, speed: Float): String {
     val minutes = chars / (Reader.CHARS_PER_SECOND * 60f * speed.coerceAtLeast(0.1f))
+    if (minutes < 1f) return "Less than 1 min left"
+    // Rounded before it's split, so 119.7 minutes is 2 hr, not 1 hr 60 min.
+    val total = minutes.roundToInt()
     return when {
-        minutes < 1f -> "Less than 1 min left"
-        minutes < 60f -> "${minutes.roundToInt()} min left"
-        else -> "${(minutes / 60).toInt()} hr ${(minutes % 60).roundToInt()} min left"
+        total < 60 -> "$total min left"
+        total % 60 == 0 -> "${total / 60} hr left"
+        else -> "${total / 60} hr ${total % 60} min left"
     }
 }

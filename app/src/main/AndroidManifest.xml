@@ -177,6 +177,11 @@
             android:name=".notifications.NotificationActionReceiver"
             android:exported="false" />
 
+        <!-- Retry on a failed Save for later. -->
+        <receiver
+            android:name=".share.RetrySaveReceiver"
+            android:exported="false" />
+
         <!-- WorkManager's foreground service needs an explicit type on Android 14+ for model downloads. -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"

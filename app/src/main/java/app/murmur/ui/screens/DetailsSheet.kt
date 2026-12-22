@@ -20,7 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.murmur.container
 import app.murmur.library.DocMeta
-import app.murmur.library.Importer
+import app.murmur.library.ItemType
 import app.murmur.library.Origin
 import app.murmur.text.Document
 import app.murmur.text.ListeningTime
@@ -33,11 +33,11 @@ import java.util.Locale
 
 /** True when Open original has something to open: the web page, or a kept file that still exists. */
 fun hasOriginal(context: Context, meta: DocMeta): Boolean =
-    meta.source.startsWith("http") || context.container.library.originalFile(meta) != null
+    meta.isWeb || context.container.library.originalFile(meta) != null
 
 /** A short name for where an item came from: the site, or the file name. Null for shared text. */
 fun sourceName(meta: DocMeta): String? = when {
-    meta.source.startsWith("http") -> meta.siteName?.takeIf { it.isNotBlank() } ?: sourceLabel(meta.source)
+    meta.isWeb -> meta.siteName?.takeIf { it.isNotBlank() } ?: sourceLabel(meta.source)
     meta.source == "Shared text" -> null
     else -> meta.source
 }
@@ -54,8 +54,8 @@ fun DetailsSheet(meta: DocMeta, onDismiss: () -> Unit) {
             SelectionContainer {
                 Column {
                     DetailRow("Title", meta.title)
-                    DetailRow("Type", typeName(meta.kind))
-                    if (meta.source.startsWith("http")) {
+                    DetailRow("Type", typeName(meta.type))
+                    if (meta.isWeb) {
                         meta.siteName?.takeIf { it.isNotBlank() }?.let { DetailRow("Site", it) }
                         DetailRow("Address", meta.source)
                     } else {
@@ -95,12 +95,12 @@ private fun DetailRow(label: String, value: String) {
     }
 }
 
-private fun typeName(kind: String): String = when (kind) {
-    Importer.KIND_WEB -> "Web page"
-    Importer.KIND_PDF -> "PDF"
-    Importer.KIND_EPUB -> "EPUB"
-    Importer.KIND_IMAGE -> "Image"
-    else -> "Text"
+private fun typeName(type: ItemType): String = when (type) {
+    ItemType.WEB -> "Web page"
+    ItemType.PDF -> "PDF"
+    ItemType.EPUB -> "EPUB"
+    ItemType.IMAGE -> "Image"
+    ItemType.TEXT -> "Text"
 }
 
 /** How the item was added, e.g. "Shared from WhatsApp"; null for items added before this was recorded. */

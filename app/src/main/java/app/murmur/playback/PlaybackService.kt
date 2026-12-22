@@ -117,7 +117,7 @@ class PlaybackService : MediaSessionService() {
                 val request = SpeakRequest.fromServiceIntent(intent)
                 ServiceCompat.startForeground(
                     this, placeholderId(),
-                    preparingNotification(if (request?.action == ShareAction.SAVE) R.string.saving else R.string.preparing),
+                    preparingNotification(),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
                 )
                 intent.getIntExtra(ShareNotifications.EXTRA_DISMISS, 0).takeIf { it != 0 }
@@ -176,13 +176,12 @@ class PlaybackService : MediaSessionService() {
 
     private suspend fun handleSpeak(request: SpeakRequest) {
         val c = container
-        val save = request.action == ShareAction.SAVE
         // In "start reading the new item" mode, a later share wins; earlier ones are queued.
         val laterShareWaiting = pending.get() > 0
         val queueWhenBusy = request.action == ShareAction.QUEUE || c.settings.shareMode.value == ShareMode.QUEUE
-        val queue = !save && ((queueWhenBusy && c.reader.isBusy()) || laterShareWaiting)
-        val keepPlaying = !save && !queue && c.settings.keepPlayingWhileLoading.value && c.reader.isBusy()
-        val showInPlayer = !save && !queue && !keepPlaying
+        val queue = (queueWhenBusy && c.reader.isBusy()) || laterShareWaiting
+        val keepPlaying = !queue && c.settings.keepPlayingWhileLoading.value && c.reader.isBusy()
+        val showInPlayer = !queue && !keepPlaying
         val command = when {
             showInPlayer -> c.reader.showPreparing(request.label())
             keepPlaying -> c.reader.beginSelection()
@@ -194,10 +193,7 @@ class PlaybackService : MediaSessionService() {
         try {
             val outcome = request.import(this, onStage, importAgain)
             ShareNotifications.cancelProgress(this)
-            if (save) {
-                toast(getString(if (outcome.existing) R.string.saved_page_title else R.string.saved_to_library))
-                stopIfIdle()
-            } else if (queue) {
+            if (queue) {
                 if (c.reader.enqueue(outcome.meta.id)) {
                     toast(getString(if (outcome.existing) R.string.queued_saved else R.string.queued))
                 } else toast("Already in the player")
@@ -233,7 +229,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     /**
-     * The id for the "Preparing"/"Saving" notification. While an article is loaded (playing or
+     * The id for the "Preparing" notification. While an article is loaded (playing or
      * paused), its media controls use [NOTIFICATION_ID]; the placeholder gets its own id so it
      * doesn't replace them, and removing it later doesn't remove them from the lock screen.
      */
@@ -247,10 +243,10 @@ class PlaybackService : MediaSessionService() {
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
-    private fun preparingNotification(title: Int = R.string.preparing) =
+    private fun preparingNotification() =
         NotificationCompat.Builder(this, MurmurApp.CHANNEL_PLAYBACK)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(getString(title))
+            .setContentTitle(getString(R.string.preparing))
             .setContentIntent(openPlayer)
             .setOngoing(true)
             .setSilent(true)
@@ -282,7 +278,7 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_OPEN_PLAYER = "app.murmur.action.OPEN_PLAYER"
         /** Same id Media3's DefaultMediaNotificationProvider uses, so its notification replaces ours. */
         private const val NOTIFICATION_ID = 1001
-        /** "Preparing" or "Saving" while something is already loaded in the player. */
+        /** "Preparing" while something is already loaded in the player. */
         private const val PLACEHOLDER_ID = 1002
 
         private var sharedPlayer: SpeechPlayer? = null
@@ -365,7 +361,7 @@ enum class ShareAction {
     READ,
     /** Read it after what's playing, or now if nothing is. */
     QUEUE,
-    /** Save it to the library without reading it. */
+    /** Save it to the library without reading it. Done by [app.murmur.share.SaveWorker], not the playback service. */
     SAVE,
 }
 

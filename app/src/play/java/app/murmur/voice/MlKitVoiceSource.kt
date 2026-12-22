@@ -262,7 +262,6 @@ class MlKitVoiceSource(context: Context, private val scope: CoroutineScope) : Pl
                 description = "Downloaded and updated by Google's Speech Recognition & Synthesis app. " +
                     "One download includes all ${found.size} voices for this language.",
                 highlight = "Fast to start",
-                canDelete = true,
             )
             for (info in found) {
                 val voiceId = "$ID:${info.name}"

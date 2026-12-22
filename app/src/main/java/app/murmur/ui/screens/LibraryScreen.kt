@@ -1,6 +1,7 @@
 package app.murmur.ui.screens
 
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarHostState
@@ -88,7 +89,10 @@ import app.murmur.container
 import app.murmur.library.DocMeta
 import app.murmur.R
 import app.murmur.library.DocStatus
-import app.murmur.library.Importer
+import app.murmur.library.ItemType
+import app.murmur.library.isWebAddress
+import app.murmur.library.refreshItem
+import app.murmur.library.refreshLabel
 import app.murmur.library.Imports
 import app.murmur.library.PendingImportException
 import app.murmur.text.ListeningTime
@@ -221,7 +225,7 @@ fun LibraryScreen(
     /** Removes items after the Undo message has gone, unless Undo is tapped. */
     fun deleteItems(ids: List<String>, message: String) {
         val removing = ids.toSet()
-        if (state.docId in removing) c.reader.close()
+        val restoreInPlayer = c.reader.removeItems(removing)
         pendingDeletes = pendingDeletes + removing
         // The removal waits for the Undo message's outcome. It runs in the app's scope,
         // so leaving the library doesn't cancel it; without an answer it goes ahead.
@@ -244,7 +248,10 @@ fun LibraryScreen(
             val result = snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Long)
             val undo = result == SnackbarResult.ActionPerformed
             undone.complete(undo)
-            if (undo) pendingDeletes = pendingDeletes - removing
+            if (undo) {
+                pendingDeletes = pendingDeletes - removing
+                restoreInPlayer()
+            }
         }
     }
 
@@ -258,14 +265,14 @@ fun LibraryScreen(
         }
     }
 
-    fun doImport(announceSaved: Boolean = true, block: suspend (onStage: (String) -> Unit) -> Imports.Outcome) {
+    fun doImport(block: suspend (onStage: (String) -> Unit) -> Imports.Outcome) {
         busy = true
         val command = c.reader.beginSelection()
         scope.launch {
             val loading = c.workingSounds.documentLoad()
             try {
                 val outcome = block { stage = it }
-                if (outcome.existing && announceSaved) Toast.makeText(context, R.string.resuming_saved, Toast.LENGTH_SHORT).show()
+                if (outcome.existing) Toast.makeText(context, R.string.resuming_saved, Toast.LENGTH_SHORT).show()
                 val opened = c.reader.open(
                     outcome.meta.id, outcome.document,
                     startIndex = if (outcome.existing) null else 0, autoplay = installed.isNotEmpty(), command = command,
@@ -287,6 +294,24 @@ fun LibraryScreen(
         }
     }
 
+    /** Reload and the Refresh items: the row stays where it is and playback isn't touched. */
+    fun refresh(id: String) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                c.refreshItem(id) { stage = it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, e.message ?: "Couldn't refresh the text", Toast.LENGTH_LONG).show()
+            } finally {
+                busy = false
+                stage = null
+            }
+        }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) doImport { c.imports.withOrigin(Origin.PICKER) { c.imports.save(c.importer.fromUri(uri)) } }
     }
@@ -297,7 +322,8 @@ fun LibraryScreen(
         topBar = {
             if (selecting) {
                 val visible = docs.filter { it.id !in pendingDeletes && typeFilter.matches(it) && filter.matches(it, progress[it.id] ?: 0, it.id in finished) }
-                val chosen = docs.filter { it.id in selected }
+                // Links still waiting to import can't be Done.
+                val chosen = docs.filter { it.id in selected && it.status == DocStatus.READY }
                 SelectionTopBar(
                     count = selected.size,
                     allSelected = visible.isNotEmpty() && visible.all { it.id in selected },
@@ -305,11 +331,11 @@ fun LibraryScreen(
                     onClose = { selected = emptyList() },
                     onSelectAll = { selected = (selected + visible.map { it.id }).distinct() },
                     onSetFinished = { done ->
-                        chosen.filter { it.status == DocStatus.READY }.forEach { c.library.setFinished(it.id, done) }
+                        chosen.forEach { c.library.setFinished(it.id, done) }
                         selected = emptyList()
                     },
                     onAddToQueue = {
-                        val ready = chosen.filter { it.status == DocStatus.READY && it.id != state.docId && it.id !in state.queuedIds }
+                        val ready = chosen.filter { it.id != state.docId && it.id !in state.queuedIds }
                         // In the order they appear in the library.
                         ready.forEach { c.reader.enqueue(it.id) }
                         Toast.makeText(context, if (ready.size == 1) "Added 1 item to Up next" else "Added ${ready.size} items to Up next", Toast.LENGTH_SHORT).show()
@@ -375,7 +401,7 @@ fun LibraryScreen(
                         onClick = { addMenu = false; dialog = "url" },
                     )
                     DropdownMenuItem(
-                        text = { Text(if (c.importer.readsImages) "PDF, EPUB, text file or image" else "PDF, EPUB or text file") },
+                        text = { Text(if (c.importer.readsImages) "PDF, EPUB, text, HTML or image file" else "PDF, EPUB, text or HTML file") },
                         leadingIcon = { Icon(Icons.Default.Description, null) },
                         onClick = {
                             addMenu = false
@@ -531,13 +557,7 @@ fun LibraryScreen(
                                     Toast.makeText(context, "Trying again", Toast.LENGTH_SHORT).show()
                                 }
                             },
-                            onReload = {
-                                doImport(announceSaved = false) { onStage ->
-                                    val (outcome, index) = c.imports.reload(doc.id, onStage)
-                                    c.reader.replaceDocument(doc.id, outcome.document, index)
-                                    Imports.Outcome(outcome.meta, outcome.document, existing = true)
-                                }
-                            },
+                            onRefresh = { refresh(doc.id) },
                             onOpenOriginal = { openOriginal(context, doc) },
                             onDetails = { detailsId = doc.id },
                             onSignIn = { context.startActivity(SiteSignInActivity.intent(context, doc.source, doc.id)) },
@@ -809,14 +829,14 @@ private fun SnippetText(snippet: Snippet, matchCount: Int) {
 
 @Composable
 private fun EmptyLibrary() {
+    val files = if (LocalContext.current.container.importer.readsImages) "PDF, EPUB, HTML file or image" else "PDF, EPUB or HTML file"
     Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Nothing here yet", style = MaterialTheme.typography.titleMedium)
-        Text("Share any article, text selection, PDF or EPUB to Murmur and it starts reading immediately. You can also tap Add.")
+        Text("Share any article, text selection, $files to Murmur and it starts reading immediately. You can also tap Add.")
         Text("Tip: select text in any app and choose “Read aloud”.", style = MaterialTheme.typography.bodySmall)
     }
 }
 
-/** How the library list is narrowed down by the chips under the top bar. */
 /** Library order. The list from the library is newest first. */
 private enum class LibrarySort(val label: String) {
     ADDED("Date added"), LISTENED("Last listened"), TITLE("Title"), TIME_LEFT("Time left");
@@ -854,12 +874,12 @@ private enum class TypeFilter(val label: String) {
 
     fun matches(doc: DocMeta): Boolean = when (this) {
         ALL -> true
-        WEB -> doc.kind == Importer.KIND_WEB || (doc.kind != Importer.KIND_PDF && doc.source.startsWith("http"))
-        PDF -> doc.kind == Importer.KIND_PDF
-        BOOK -> doc.kind == Importer.KIND_EPUB
-        IMAGE -> doc.kind == Importer.KIND_IMAGE
-        SHARED -> doc.kind == Importer.KIND_TEXT && doc.source == "Shared text"
-        FILE -> doc.kind == Importer.KIND_TEXT && doc.source != "Shared text" && !doc.source.startsWith("http")
+        WEB -> doc.type == ItemType.WEB
+        PDF -> doc.type == ItemType.PDF
+        BOOK -> doc.type == ItemType.EPUB
+        IMAGE -> doc.type == ItemType.IMAGE
+        SHARED -> doc.type == ItemType.TEXT && doc.source == "Shared text"
+        FILE -> doc.type == ItemType.TEXT && doc.source != "Shared text"
     }
 }
 
@@ -890,17 +910,13 @@ private fun SelectionTopBar(
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Add to Up next") }, onClick = { menu = false; onAddToQueue() })
-                    if (anyUnfinished) {
-                        DropdownMenuItem(text = { Text("Mark as unread") }, onClick = { menu = false; onSetFinished(false) })
-                    } else {
-                        DropdownMenuItem(text = { Text("Mark as done") }, onClick = { menu = false; onSetFinished(true) })
-                    }
                 }
             }
         },
     )
 }
 
+/** How the library list is narrowed down by the chips under the top bar. */
 private enum class LibraryFilter(val label: String) {
     ALL("All"), READING("Reading"), UNREAD("Unread"), DONE("Done");
 
@@ -944,7 +960,7 @@ private fun DocRow(
     selected: Boolean? = null,
     /** Null disables long press (search results). */
     onLongClick: (() -> Unit)? = null,
-    onReload: () -> Unit = {},
+    onRefresh: () -> Unit = {},
     onOpenOriginal: () -> Unit = {},
     onDetails: () -> Unit = {},
     onSignIn: () -> Unit = {},
@@ -1051,14 +1067,14 @@ private fun DocRow(
                             DropdownMenuItem(text = { Text("Mark as done") }, onClick = { menu = false; onSetFinished(true) })
                         }
                     }
-                    if (doc.isWeb && doc.status == DocStatus.READY) {
-                        DropdownMenuItem(text = { Text("Reload") }, onClick = { menu = false; onReload() })
+                    refreshLabel(context, doc)?.let { label ->
+                        DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; onRefresh() })
                     }
                     if (hasOriginal(context, doc)) {
                         DropdownMenuItem(text = { Text("Open original") }, onClick = { menu = false; onOpenOriginal() })
                     }
                     DropdownMenuItem(text = { Text("Details") }, onClick = { menu = false; onDetails() })
-                    if (doc.source.startsWith("http")) {
+                    if (doc.isWeb) {
                         DropdownMenuItem(text = { Text("Sign in to site") }, onClick = { menu = false; onSignIn() })
                     }
                     DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete() })
@@ -1101,11 +1117,11 @@ private fun NotificationReadingCard(onSetUp: () -> Unit, onDismiss: () -> Unit) 
     }
 }
 
-/** Opens the kept PDF or image in another app, or the web page an article came from. */
+/** Opens the kept file (PDF, EPUB, HTML or image) in another app, or the web page an article came from. */
 fun openOriginal(context: Context, meta: DocMeta) {
     val file = context.container.library.originalFile(meta)
     if (file == null) {
-        if (meta.source.startsWith("http")) openInBrowser(context, meta.source)
+        if (meta.isWeb) openInBrowser(context, meta.source)
         else Toast.makeText(context, "The original file is no longer on this phone", Toast.LENGTH_SHORT).show()
         return
     }
@@ -1126,7 +1142,7 @@ fun openInBrowser(context: Context, url: String) {
 }
 
 internal fun sourceLabel(source: String): String =
-    if (source.startsWith("http")) source.removePrefix("https://").removePrefix("http://").removePrefix("www.").substringBefore('/')
+    if (isWebAddress(source)) source.removePrefix("https://").removePrefix("http://").removePrefix("www.").substringBefore('/')
     else source
 
 private var lastClipTimestamp = 0L

@@ -224,7 +224,7 @@ class Settings(context: Context) {
     }
 
     private val _keepScreenOn = MutableStateFlow(prefs.getBoolean(KEY_KEEP_SCREEN_ON, false))
-    /** Keep the screen on while an article is open and not playing. */
+    /** Keep the screen on in reader mode. */
     val keepScreenOn: StateFlow<Boolean> = _keepScreenOn.asStateFlow()
     fun setKeepScreenOn(on: Boolean) = putBool(KEY_KEEP_SCREEN_ON, on, _keepScreenOn)
 
@@ -338,12 +338,12 @@ class Settings(context: Context) {
         prefs.edit { putStringSet(key, v) }
     }
 
-    /** Clipboard links the user dismissed in the library, by URL key. */
     /** The library's sort order, by name (see LibrarySort); null for the default. */
     var librarySort: String?
         get() = prefs.getString(KEY_LIBRARY_SORT, null)
         set(value) = prefs.edit { putString(KEY_LIBRARY_SORT, value) }
 
+    /** The clipboard link last dismissed in the library, by URL key. */
     var dismissedClipboardKey: String?
         get() = prefs.getString(KEY_CLIPBOARD_DISMISSED, null)
         set(value) = prefs.edit { putString(KEY_CLIPBOARD_DISMISSED, value) }

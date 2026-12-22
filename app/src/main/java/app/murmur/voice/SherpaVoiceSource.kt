@@ -68,7 +68,6 @@ class SherpaVoiceSource(
                 pack.speed.isNotBlank() -> "Fast to start"
                 else -> ""
             },
-            canDelete = true,
         )
         fun voice(speaker: Int, name: String, gender: String?, language: String) = Voice(
             id = voiceId(pack.id, speaker),

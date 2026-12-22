@@ -108,21 +108,6 @@ internal fun SettingsCard(
     }
 }
 
-/**
- * The shape of item [index] of [count] in a list of separate cards: the first and last are rounded
- * on the outside, the rest only slightly, so the list reads as one group.
- */
-internal fun segmentShape(index: Int, count: Int): Shape {
-    val outer = 24.dp
-    val inner = 6.dp
-    return RoundedCornerShape(
-        topStart = if (index == 0) outer else inner,
-        topEnd = if (index == 0) outer else inner,
-        bottomStart = if (index == count - 1) outer else inner,
-        bottomEnd = if (index == count - 1) outer else inner,
-    )
-}
-
 /** A heading for a few rows within a card, such as "Code blocks". */
 @Composable
 internal fun SettingsSubheading(title: String) {
@@ -189,6 +174,7 @@ internal fun SliderRow(
     position: Float,
     range: ClosedFloatingPointRange<Float>,
     onChange: (Float) -> Unit,
+    onChangeFinished: (() -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxWidth().padding(start = ROW_PADDING, end = ROW_PADDING, top = 8.dp, bottom = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -196,7 +182,7 @@ internal fun SliderRow(
             Text(value, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
         // TalkBack reads the setting's name and its value ("Pause between paragraphs, 450 ms").
-        SlimSlider(position, onChange, range, Modifier.semantics { contentDescription = title; stateDescription = value })
+        SlimSlider(position, onChange, range, Modifier.semantics { contentDescription = title; stateDescription = value }, onChangeFinished)
     }
 }
 

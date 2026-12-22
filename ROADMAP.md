@@ -30,11 +30,10 @@ A pass over web import, the text pipeline and file formats, and playback, librar
 A full pass over the code (playback, notifications, sharing, importing, library, reader, voices, settings, startup, build) plus a fresh-install run on the emulator. Most findings are fixed, each in its own commit; what's left is below. The items after this section are still open from the first review.
 
 **Still open**
-- **Release signing key.** Release builds are still signed with the debug key (see below). Needs a key you create and keep.
+- **Release signing key.** Release builds are unsigned until a release key is configured (see below). Needs a key you create and keep.
 - **Source code link.** The About page has no source link (open-sourcing is undecided). Send feedback is done.
 - **Privacy policy for the Play listing.** The in-app Privacy page exists; Play also needs it at a public web address.
 - **"Read aloud with Murmur"** doesn't appear in Chrome's text selection menu (cause unknown).
-- **Voice checksums**: the catalog has none, so a corrupted download is only caught when unpacking fails.
 - **Test on a phone**: library export and import, the Up next list, the About pages, and startup speed (the emulator froze repeatedly from memory pressure, so these weren't checked there).
 
 **Fixed in this review**
@@ -62,7 +61,7 @@ A full pass over the code (playback, notifications, sharing, importing, library,
 - Library export and import (Settings > Library).
 
 ### Release signing key — Planned
-Release builds are signed with the debug key ([app/build.gradle.kts](app/build.gradle.kts)). Create a release key and keep it outside the repository, with a backup. An app published with one key can't switch to another without users uninstalling first.
+The build reads the key from Gradle properties or environment variables ([app/build.gradle.kts](app/build.gradle.kts)) and leaves release builds unsigned without one. Still to do: create a release key and keep it outside the repository, with a backup. An app published with one key can't switch to another without users uninstalling first.
 
 ### Backup rules — Done
 The manifest allows backup but has no rules, so downloaded voices (30–330 MB each, in `files/voices`) count toward Android's 25 MB cloud backup limit. Once that limit is exceeded, Android skips the backup completely, so the library and settings probably aren't backed up today.
@@ -173,7 +172,7 @@ Settings → Notification reading. Off by default; needs notification access.
 - Apps appear in a list after they send a notification. Only checked apps are read; for other apps, only the package name is stored.
 - Murmur posts its own notification for each chat (or each notification from other apps) with Play and Dismiss. Messages that arrive close together are grouped ("Mom · 3 messages"), and the full message text is read, not just what's visible in the notification.
 - Playing pauses what's being read, reads the notification, then resumes at the same sentence. Pausing while a notification is read keeps the article paused afterward, even if more notifications are read. Notification text is kept in memory only and never saved to the library.
-- Auto-play (off by default), set per app. Each app has its own conditions: only with headphones or Bluetooth, respect Do Not Disturb, and a Screen choice (on, off, any time).
+- Auto-play (off by default), set per app. Each app has its own conditions: only with headphones or Bluetooth, respect Do Not Disturb, respect silent and vibrate, and a Screen choice (on, off, any time). What's read aloud and the sound played first are also set per app.
 - Murmur's notifications use normal importance, so they appear with other notifications rather than under Silent, but without their own sound or vibration.
 - Attachments in chats (voice messages, photos, videos, GIFs, stickers, documents, locations, contacts, polls) are recognized from WhatsApp's emoji labels or the attached file's type. Within a conversation they're named ("Voice message, 12 seconds.", "Photo: At the beach") instead of reading the emoji. A chat with only attachments and no captions gets no notification unless the app has Auto-play on; then it's announced ("WhatsApp. New voice message from Tim Jones."). Deleted messages are skipped.
 - A one-time card on the home screen suggests it once the library has items.
@@ -255,9 +254,10 @@ Found in the November 27 review:
 
 ### Slower and Faster in the notification — Done
 The media notification's Speed button, which stepped up through 1.0×–2.0× and wrapped back to 1.0×, is replaced by Slower and Faster buttons ([MediaButtons.kt](app/src/main/java/app/murmur/playback/MediaButtons.kt)).
-- Each button shows the speed it moves to, from 0.5×, 0.8×, 1.0×, 1.2×, 1.5×, 1.8× and 2.0×. Slower is always first and Faster second; at the slowest or fastest speed, Rewind takes the missing button's place.
+- Each button shows the speed it moves to, from 0.5×, 0.8×, 1.0×, 1.2×, 1.5×, 1.8×, 2.0×, 2.5× and 3.0×. Slower is always first and Faster second; at the slowest or fastest speed, Rewind takes the missing button's place.
 - A speed slider can't open from the notification: on Android 13 and later the system draws the media controls, and a button tap only sends a command to the playback service, which isn't allowed to open a screen.
 - Android's media controls have room for two custom buttons beside previous and next, so Rewind now shows only where there's more room (such as Android Auto). Previous sentence still goes back from the notification.
+- Forward from a car, watch or headphones moves by the Rewind setting's seconds, as in the app.
 
 ## Voices
 
@@ -330,12 +330,10 @@ Open and share Word documents. Today .docx files can't be picked from the Add me
 - Duplicates: offer to remove items with the same title and text
 
 ### Mark as done, with a swipe — Planned
-Mark items in the library as done by swiping them, or from the item's menu.
+Mark items in the library as done by swiping them. **Mark as done** and **Mark as unread** in the item's menu are done, and so is marking an item done when it's read to the end.
 - **Swipe** an item in the library list to mark it as done. Swiping a done item marks it as not done.
-- **Item menu:** add "Mark as done" (or "Mark as not done") to the item's More options menu, for anyone who doesn't use the swipe.
 - An **Undo** button appears briefly in a message at the bottom of the screen after swiping.
 - A done item shows a check mark, and its progress bar is hidden.
-- Optionally, mark an item as done automatically when it's read to the end.
 - To decide:
   - Whether done items stay in the list, move to the bottom, or are hidden behind a "Show done" filter
   - Whether swiping the other way does something too, such as delete (with Undo)

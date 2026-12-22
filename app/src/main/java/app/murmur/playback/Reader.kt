@@ -61,7 +61,6 @@ data class ReaderState(
     val isPlaying: Boolean get() = playWhenReady && interruptedAt == null && !buffering && !ended
 }
 
-/** The loaded document and its segmentation, for the reader UI. */
 /**
  * A notification to read. [load] gives its current text with a document id the library never
  * stores, or null when it may no longer be read (dismissed, or no longer allowed to play
@@ -75,6 +74,7 @@ class Interjection(
     val automatic: Boolean = false,
 )
 
+/** The loaded document and its segmentation, for the reader UI. */
 class ReaderContent(val docId: String, val document: Document, val segments: List<Segment>) {
     /** Cumulative character count before each segment; used as a pseudo time axis. */
     val charOffsets: IntArray = IntArray(segments.size + 1).also { o ->
@@ -285,6 +285,48 @@ class Reader(
         _state.update { it.copy(queuedIds = it.queuedIds - docId) }
     }
 
+    /**
+     * Takes items being deleted out of the player and the queue. If one of them is loaded, the next
+     * item in the queue takes its place, playing if that one was; the rest of the queue and the
+     * sleep timer stay. The returned function undoes this: the items go back to their places in the
+     * queue, and the loaded one comes back, paused, if nothing else is in the player.
+     */
+    fun removeItems(ids: Set<String>): () -> Unit {
+        val before = _state.value
+        val loaded = before.docId?.takeIf { it in ids }
+        _state.update { it.copy(queuedIds = it.queuedIds.filterNot(ids::contains)) }
+        if (resumeAfter?.content?.docId in ids) resumeAfter = null
+        if (loaded != null) {
+            if (_state.value.queuedIds.isEmpty()) {
+                close()
+            } else {
+                pauseAndClear()
+                val command = beginSelection()
+                scope.launch { openNextInQueue(autoplay = before.playWhenReady && before.interruptedAt == null, command) }
+            }
+        }
+        return {
+            val now = _state.value
+            // Items played or removed in the meantime stay out; ones added since go last.
+            val restored = before.queuedIds.filter { it in now.queuedIds || (it in ids && it != now.docId) }
+            _state.update { it.copy(queuedIds = restored + (now.queuedIds - before.queuedIds.toSet())) }
+            if (loaded != null && now.docId == null) scope.launch { openFromLibrary(loaded, autoplay = false) }
+        }
+    }
+
+    private suspend fun openNextInQueue(autoplay: Boolean, command: Long) {
+        while (true) {
+            val id = _state.value.queuedIds.firstOrNull() ?: return setSleepTimer(null)
+            val doc = library.load(id)
+            if (command != commandId) return
+            if (doc != null) {
+                open(id, doc, autoplay = autoplay, command = command)
+                return
+            }
+            removeFromQueue(id)
+        }
+    }
+
     fun playFromQueue(docId: String) {
         scope.launch { openFromLibrary(docId, autoplay = true) }
     }
@@ -412,7 +454,10 @@ class Reader(
     }
 
     fun setSpeed(speed: Float) {
+        val before = _state.value.speed
         settings.setSpeed(speed)
+        // Changing the speed restarts the sentence, so the same speed again must do nothing.
+        if (settings.speed.value == before) return
         _state.update { it.copy(speed = settings.speed.value) }
         restartIfPlaying()
     }
@@ -580,6 +625,8 @@ class Reader(
      * sentence as its audio starts.
      */
     private suspend fun speakDirectly(source: PlayingVoiceSource, voice: Voice, content: ReaderContent, from: Int) {
+        // No pause between sentences here: Google's audio ends with its own, while silence is trimmed
+        // from the other voices' audio and put back at a fixed length.
         val pausePara = settings.paragraphPauseMs.value
         for (i in from until content.segments.size) {
             val seg = content.segments[i]
@@ -590,7 +637,7 @@ class Reader(
                 saveProgress(content.docId, i, listened = true)
             }
             speakWithRetry(source, voice, text)
-            if (seg.endsParagraph && pausePara > 0) delay(pausePara.toLong())
+            if (seg.endsParagraph && pausePara > 0) delay(heardPauseMs(pausePara, _state.value.speed))
         }
     }
 
@@ -753,6 +800,11 @@ class Reader(
         const val EPHEMERAL_PREFIX = "notif:"
         fun isEphemeral(docId: String) = docId.startsWith(EPHEMERAL_PREFIX)
         const val CHARS_PER_SECOND = 15f
+        /**
+         * How long a pause lasts at [speed], the same for every voice: as set up to the fastest speed
+         * voices speak at themselves, then shorter along with the time-stretched speech.
+         */
+        fun heardPauseMs(ms: Int, speed: Float): Long = (ms / maxOf(1f, speed / MAX_MODEL_SPEED)).toLong()
         /** After a call or other interruption longer than this, the article stays paused. */
         private const val FOCUS_RESUME_LIMIT_MS = 2 * 60_000L
         /** After being paused this long, Play from headphones, cars and other devices is ignored. */

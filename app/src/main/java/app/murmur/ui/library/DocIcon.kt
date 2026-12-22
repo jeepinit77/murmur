@@ -45,7 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.murmur.container
 import app.murmur.library.DocStatus
-import app.murmur.library.Importer
+import app.murmur.library.ItemType
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -78,14 +78,19 @@ fun DocIcon(source: String, kind: String, status: DocStatus, modifier: Modifier 
         }
         return
     }
-    val (icon, container, content) = when {
-        status == DocStatus.PENDING -> Triple(Icons.Default.CloudOff, colors.surfaceContainerHighest, colors.onSurfaceVariant)
-        status == DocStatus.FAILED -> Triple(Icons.Default.ErrorOutline, colors.errorContainer, colors.onErrorContainer)
-        kind == Importer.KIND_PDF -> Triple(Icons.Default.PictureAsPdf, colors.primaryContainer, colors.onPrimaryContainer)
-        kind == Importer.KIND_EPUB -> Triple(Icons.Default.MenuBook, colors.primaryContainer, colors.onPrimaryContainer)
-        kind == Importer.KIND_IMAGE -> Triple(Icons.Default.Image, colors.primaryContainer, colors.onPrimaryContainer)
-        kind == Importer.KIND_WEB -> Triple(Icons.Default.Link, colors.primaryContainer, colors.onPrimaryContainer)
-        else -> Triple(Icons.Default.Description, colors.primaryContainer, colors.onPrimaryContainer)
+    val (icon, container, content) = when (status) {
+        DocStatus.PENDING -> Triple(Icons.Default.CloudOff, colors.surfaceContainerHighest, colors.onSurfaceVariant)
+        DocStatus.FAILED -> Triple(Icons.Default.ErrorOutline, colors.errorContainer, colors.onErrorContainer)
+        DocStatus.READY -> {
+            val typeIcon = when (ItemType.of(kind, source)) {
+                ItemType.PDF -> Icons.Default.PictureAsPdf
+                ItemType.EPUB -> Icons.Default.MenuBook
+                ItemType.IMAGE -> Icons.Default.Image
+                ItemType.WEB -> Icons.Default.Link
+                ItemType.TEXT -> Icons.Default.Description
+            }
+            Triple(typeIcon, colors.primaryContainer, colors.onPrimaryContainer)
+        }
     }
     Box(modifier.size(size).clip(shape).background(container), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(size * 0.5f))
