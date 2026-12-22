@@ -103,6 +103,66 @@ class OcrLayoutTest {
         assertEquals(true, text.startsWith("This is a long line of the left column 0\nThis is a long line of the left column 1"))
     }
 
+    /**
+     * A newspaper clipping, with the positions recognition gave a real one: a photo fills the top
+     * of the right column, so only the last lines of the left column have text beside them.
+     */
+    private fun clipping() = listOf(
+        OcrLine("Gardening", 85, 0, 568, 126, 0),
+        OcrLine("Elm Street Garden Club", 171, 183, 1267, 313, 1),
+        OcrLine("April 14, 1986 - October 15, 2026", 327, 320, 1091, 384, 2),
+        OcrLine("The Elm Street Garden Club,", 79, 419, 646, 470, 3),
+        OcrLine("the oldest in town, held its", 41, 465, 647, 518, 3),
+        OcrLine("last meeting on Thursday at", 42, 513, 537, 558, 3),
+        OcrLine("the public library.", 41, 561, 472, 600, 3),
+        OcrLine("Members brought cuttings, old", 74, 1301, 652, 1342, 4),
+        OcrLine("photos and a cake that", 40, 1342, 537, 1386, 4),
+        OcrLine("lasted for far longer than", 42, 1390, 628, 1426, 4),
+        OcrLine("most, and the treasurer, Ann", 42, 1434, 598, 1474, 4),
+        OcrLine("Porter, who kept the books", 64, 1476, 576, 1521, 4),
+        OcrLine("read the final report.", 39, 1516, 423, 1563, 4),
+        OcrLine("A plant sale will be held at", 767, 1215, 1325, 1259, 5),
+        OcrLine("the club's old shed. In place of", 738, 1260, 1285, 1305, 5),
+        OcrLine("tickets, the club asks that you", 740, 1312, 1320, 1352, 5),
+        OcrLine("consider a donation to a local", 736, 1348, 1263, 1396, 5),
+        OcrLine("school garden, in honor of", 734, 1402, 1332, 1440, 5),
+        OcrLine("everyone who ever had to weed", 730, 1446, 1276, 1491, 5),
+        OcrLine("with us.", 728, 1490, 979, 1539, 5),
+    )
+
+    @Test fun narrowColumnsBesideAPhotoAreNotATable() {
+        val expected = listOf(
+            "Gardening", "Elm Street Garden Club", "April 14, 1986 - October 15, 2026",
+            "The Elm Street Garden Club, the oldest in town, held its last meeting on Thursday at the public library.",
+            "Members brought cuttings, old photos and a cake that lasted for far longer than most, and the treasurer, Ann Porter, who kept the books read the final report.",
+            "A plant sale will be held at the club's old shed. In place of tickets, the club asks that you consider a donation to a local school garden, in honor of everyone who ever had to weed with us.",
+        )
+        for (mode in app.murmur.web.TableMode.entries) {
+            val text = OcrLayout.text(clipping(), mode)
+            assertEquals(expected, PdfTextCleaner.clean("t", listOf(text)).chapters.flatMap { it.paragraphs })
+        }
+    }
+
+    @Test fun tableWithADescriptionColumnIsStillATable() {
+        val rows = listOf(
+            "Setting" to "What it does", "Speed" to "how fast the voice reads",
+            "Pitch" to "how high the voice sounds", "Pause" to "how long to wait between paragraphs",
+        )
+        val lines = rows.flatMapIndexed { i, (name, note) ->
+            listOf(
+                OcrLine(name, 20, 20 + i * 50, 20 + name.length * 15, 50 + i * 50, 0),
+                OcrLine(note, 400, 20 + i * 50, 400 + note.length * 15, 50 + i * 50, 1),
+            )
+        }
+        assertEquals("Setting: Speed. What it does: how fast the voice reads.", OcrLayout.text(lines).split("\n\n")[1])
+    }
+
+    @Test fun aParagraphSplitAcrossBlocksStaysTogether() {
+        val first = block(0, "The first half of this sentence stops above the", "photo in the column, and then the rest of it")
+        val second = block(400, "continues underneath, where the column goes on", "to its end.", block = 1)
+        assertEquals(1, read(first + second).size)
+    }
+
     @Test fun wrappedCellJoinsItsRow() {
         val lines = listOf(
             OcrLine("Name", 20, 20, 100, 50, 0), OcrLine("Note", 400, 20, 480, 50, 1),

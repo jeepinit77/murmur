@@ -55,8 +55,16 @@ object OcrLayout {
         val tableOf = IdentityHashMap<OcrLine, Table>()
         tables.forEach { t -> t.lines.forEach { tableOf[it] = t } }
 
+        val blocks = lines.filter { it.text.isNotBlank() }.groupBy { it.block }
+        val gap = typicalGap(blocks.values.map { b -> b.filter { it !in tableOf } })
         val parts = ArrayList<String>()
         val done = HashSet<Table>()
+        var above: OcrLine? = null // the last line added, unless a table came after it
+        fun addText(text: List<OcrLine>) {
+            val apart = above?.let { endsAbove(it, text.first(), gap) } == true
+            parts += (if (apart) "${PdfTextCleaner.PARAGRAPH_BREAK}\n" else "") + join(text, gap)
+            above = text.last()
+        }
         fun addTable(t: Table) {
             if (!done.add(t)) return
             val table = html(t.rows)
@@ -72,9 +80,8 @@ object OcrLayout {
                 if (!SENTENCE_END.containsMatchIn(last)) parts[parts.size - 1] = "$last."
             }
             parts += paragraphs
+            above = null
         }
-        val blocks = lines.filter { it.text.isNotBlank() }.groupBy { it.block }
-        val gap = typicalGap(blocks.values.map { b -> b.filter { it !in tableOf } })
         for ((_, blockLines) in blocks) {
             val before = ArrayList<OcrLine>()
             val after = ArrayList<OcrLine>()
@@ -87,9 +94,9 @@ object OcrLayout {
                 }
                 if (table != null && line.top >= table.top) after += line else before += line
             }
-            if (before.isNotEmpty()) parts += join(before, gap)
+            if (before.isNotEmpty()) addText(before)
             table?.let(::addTable)
-            if (after.isNotEmpty()) parts += join(after, gap)
+            if (after.isNotEmpty()) addText(after)
         }
         return parts.joinToString("\n\n")
     }
@@ -118,6 +125,19 @@ object OcrLayout {
                 append(line.text.trim())
             }
         }
+    }
+
+    /**
+     * Whether [a], the last line of a block, ends its paragraph although it has no closing
+     * punctuation: the next block's first line, [b], starts below it in larger or smaller text or
+     * after a clear gap, like the text under a line of dates. Other blocks may continue a sentence.
+     */
+    private fun endsAbove(a: OcrLine, b: OcrLine, typicalGap: Double): Boolean {
+        val text = a.text.trim()
+        if (SENTENCE_END.containsMatchIn(text) || HYPHEN_END.containsMatchIn(text) || RUNS_ON.containsMatchIn(text)) return false
+        if (!startsItem(b) || b.top < a.bottom || b.left >= a.right || b.right <= a.left) return false
+        val h = maxOf(1, minOf(a.height, b.height)).toDouble()
+        return maxOf(a.height, b.height) > h * SIZE_CHANGE || (b.top - a.bottom) / h > typicalGap + EXTRA_GAP
     }
 
     private fun isBreak(a: OcrLine, b: OcrLine, left: Int, right: Int, typicalGap: Double): Boolean {
@@ -190,6 +210,7 @@ object OcrLayout {
     /** Runs of rows with two or more short lines side by side; the first row is the header. */
     private fun tables(rows: List<List<OcrLine>>): List<Table> {
         val tables = ArrayList<Table>()
+        val lines = rows.flatten()
         var i = 0
         while (i < rows.size) {
             val header = rows[i]
@@ -222,7 +243,7 @@ object OcrLayout {
                 prev = row
                 j++
             }
-            if (cells.size >= MIN_TABLE_ROWS) {
+            if (cells.size >= MIN_TABLE_ROWS && !isColumnsOfProse(header, used, lines)) {
                 tables += Table(cells, used)
                 i = j
             } else {
@@ -230,6 +251,31 @@ object OcrLayout {
             }
         }
         return tables
+    }
+
+    /**
+     * Whether side-by-side lines are narrow columns of ordinary text, as in a newspaper, rather
+     * than a table: every column reads as sentences wrapped from line to line. Each column is
+     * judged by the whole blocks it belongs to, since only a few lines may have a neighbor (the
+     * rest could be beside a photo).
+     */
+    private fun isColumnsOfProse(header: List<OcrLine>, used: List<OcrLine>, lines: List<OcrLine>): Boolean {
+        val columns = used.groupBy { column(header, it) }
+        return columns.size >= 2 && columns.values.all { cells ->
+            val blocks = cells.map { it.block }.toSet()
+            val left = cells.minOf { it.left }
+            val right = cells.maxOf { it.right }
+            isProse(lines.filter { it.block in blocks && it.left < right && it.right > left })
+        }
+    }
+
+    /** Lines of several words where many carry on, in lowercase, from the line above. */
+    private fun isProse(lines: List<OcrLine>): Boolean {
+        if (lines.size < MIN_TABLE_ROWS) return false
+        val texts = lines.map { it.text.trim() }
+        val words = texts.sumOf { t -> t.split(' ').count { it.isNotEmpty() } }
+        val continued = texts.count { it.first().isLowerCase() }
+        return words >= texts.size * 3 && continued * 5 >= texts.size * 2
     }
 
     private fun isTableRow(row: List<OcrLine>) = row.size >= 2 && row.all { it.text.trim().length <= MAX_CELL_CHARS }
