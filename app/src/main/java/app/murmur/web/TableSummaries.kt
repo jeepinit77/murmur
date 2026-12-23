@@ -93,9 +93,13 @@ object TableSummaries {
         val out = LinkedHashMap<String, List<String>>()
         val deferred = ArrayList<PendingTable>()
         var failures = 0
-        val candidates = tables.filter { TableReader.rowCount(it) >= MIN_ROWS }.distinctBy(PrecomputedTableSummaries::key).take(MAX_TABLES)
+        val candidates = tables
+            // When only the headings of a very wide table fit, there's nothing to summarize.
+            .filter { TableReader.rowCount(it) >= MIN_ROWS && TableReader.toModelText(it).rowsShown > 0 }
+            .distinctBy(PrecomputedTableSummaries::key).take(MAX_TABLES)
         for ((i, table) in candidates.withIndex()) {
-            val text = when (val answer = ask(ai, TableReader.toPlainText(table))) {
+            val pending = pending(table)
+            val text = when (val answer = ask(ai, pending.text)) {
                 Answer.Later -> {
                     // Every remaining table would hit the same wall; keep them all for later.
                     deferred += candidates.drop(i).map(::pending)
@@ -108,7 +112,7 @@ object TableSummaries {
                 if (++failures >= MAX_FAILURES) break
                 continue
             }
-            out[PrecomputedTableSummaries.key(table)] = spoken(caption(table), summary, byAi)
+            out[PrecomputedTableSummaries.key(table)] = spoken(pending, summary, byAi)
         }
         return Result(out, deferred)
     }
@@ -130,7 +134,7 @@ object TableSummaries {
                 }
                 is Answer.Text -> {
                     val summary = answer.text?.let(::clean) ?: continue
-                    doc = doc.replaceParagraphs(table.paragraphs, spoken(table.caption, summary, byAi)) ?: doc
+                    doc = doc.replaceParagraphs(table.paragraphs, spoken(table, summary, byAi)) ?: doc
                 }
             }
         }
@@ -158,16 +162,29 @@ object TableSummaries {
     private fun caption(table: Element): String? =
         table.selectFirst("caption")?.text()?.trim()?.trimEnd('.')?.takeIf { it.isNotEmpty() }
 
-    private fun pending(table: Element) =
-        PendingTable(text = TableReader.toPlainText(table), caption = caption(table), paragraphs = TableReader.describe(table))
+    private fun pending(table: Element): PendingTable {
+        val model = TableReader.toModelText(table)
+        val partial = model.rowsShown < model.rows
+        val extremes = TableReader.extremes(table)
+        return PendingTable(
+            text = model.text,
+            caption = caption(table),
+            coverage = if (partial) "This summary covers the first ${model.rowsShown} of ${model.rows} rows." else null,
+            // After a summary of only some rows, say that these aren't limited to them.
+            extremes = if (partial && extremes.isNotEmpty()) listOf("The highest and lowest values are from all ${model.rows} rows.") + extremes else extremes,
+            paragraphs = TableReader.describe(table),
+        )
+    }
 
     /**
-     * What is read in place of the table: an announcement, then the summary. With [byAi] the
+     * What is read in place of the table: an announcement, how many rows the summary covers if not
+     * all of them, the summary, then the calculated highest and lowest values. With [byAi] the
      * announcement says the summary was written by AI.
      */
-    fun spoken(caption: String?, summary: String, byAi: Boolean = false): List<String> {
+    private fun spoken(table: PendingTable, summary: String, byAi: Boolean): List<String> {
         val label = if (byAi) "Table summary by AI" else "Table summary"
-        return listOf(if (caption != null) "$label: ${caption.trimEnd('.')}." else "$label.", summary)
+        val announcement = table.caption?.let { "$label: ${it.trimEnd('.')}." } ?: "$label."
+        return listOfNotNull(announcement, table.coverage, summary) + table.extremes
     }
 
     /** Plain sentences from model output: no markdown, list markers or preamble. Null when nothing usable is left. */

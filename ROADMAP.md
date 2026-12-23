@@ -115,7 +115,7 @@ These are described in their own sections:
   - Shape tables and code after Readability, on the kept content only, so sidebar tables aren't summarized and then dropped (also needed for "Change table and code reading for the current article")
   - Read math from its alt text or TeX annotation instead of leaving a gap
   - Spoken cues for quotes ("Quote… End of quote"), numbered lists and embedded videos
-  - Table summaries in the article's language, and say when a long table was shortened for the model
+  - Table summaries in the article's language
   - Hacker News and Reddit link posts: offer to import the linked article
 
 ## Sharing
@@ -218,7 +218,7 @@ Read numbers and symbols the way a person would, instead of leaving them to the 
 - A mode that reads only function and class names and comments
 
 ### Smarter table reading — Idea
-- A short spoken summary for number columns (highest, lowest, total) without AI
+- AI summaries end with the highest and lowest value of up to 3 number columns, calculated from every row instead of by the model ([TableExtremes.kt](core/text/src/main/kotlin/app/murmur/web/TableExtremes.kt)), and say how many rows they cover when a table is too long for the model (done). Next: read the calculated values without AI too, and add totals
 - Units from a column heading ("Price ($)") attached to each value
 - Don't repeat long column headings on every row of a long table
 - Tables in digital PDFs, using the text positions (see Better PDF layout)

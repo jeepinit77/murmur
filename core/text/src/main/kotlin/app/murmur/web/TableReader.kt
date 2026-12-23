@@ -40,17 +40,12 @@ object TableReader : TableSummarizer {
     }
 
     override fun describe(table: Element): List<String> {
-        val grid = grid(table).filter { r -> r.cells.any { it.text.isNotEmpty() } }
+        val grid = filledGrid(table)
         if (grid.isEmpty()) return emptyList()
         val caption = table.selectFirst("caption")?.text()?.trim()?.takeIf { it.isNotEmpty() }
-        // Header rows: those in <thead>, or the rows of only <th> cells at the top.
-        val headerRows = grid.takeWhile { it.inHead || it.cells.all { c -> c.isHeader } }
-            .takeIf { it.size < grid.size }.orEmpty()
+        val headerRows = headerRows(grid)
         val columns = grid.maxOf { it.cells.size }
-        // Several header rows combine per column: "2026, First quarter".
-        val header = if (headerRows.isEmpty()) null else (0 until columns).map { col ->
-            headerRows.mapNotNull { r -> r.cells.getOrNull(col)?.text?.takeIf { it.isNotEmpty() } }.distinct().joinToString(", ")
-        }
+        val header = headings(grid, headerRows)
         val body = grid.drop(headerRows.size).let { rows -> rows.filterNot { it.inFoot } + rows.filter { it.inFoot } }
             .map { r -> r.cells.filterNot { it.spanned }.map { it.text } to r.cells.filterNot { it.spanned }.map { it.column } }
         val out = ArrayList<String>()
@@ -88,6 +83,32 @@ object TableReader : TableSummarizer {
     fun rowCount(table: Element): Int = rows(table).count { r -> cells(r).any { it.text().isNotBlank() } }
 
     /**
+     * The highest and lowest value of each number column, from every row of the table, one
+     * paragraph per column. Empty when the table has no headings or no columns to compare.
+     */
+    fun extremes(table: Element): List<String> {
+        val grid = filledGrid(table)
+        val headerRows = headerRows(grid)
+        val header = headings(grid, headerRows) ?: return emptyList()
+        val body = grid.drop(headerRows.size).filterNot { it.inFoot }.map { r ->
+            header.indices.map { c -> r.cells.getOrNull(c)?.takeUnless { it.spanned }?.text.orEmpty() }
+        }
+        return TableExtremes.describe(header, body)
+    }
+
+    /** A table as text for a language model, and how much of it fit. Rows don't count headings. */
+    class ModelText(val text: String, val rowsShown: Int, val rows: Int)
+
+    /** [toPlainText], with how many of the table's rows it holds. */
+    fun toModelText(table: Element, maxChars: Int = 3000): ModelText {
+        val text = toPlainText(table, maxChars)
+        val total = rowCount(table)
+        val left = ROWS_LEFT_OUT.find(text)?.groupValues?.get(1)?.toInt() ?: 0
+        val headings = headerRows(filledGrid(table)).size
+        return ModelText(text, rowsShown = (total - left - headings).coerceAtLeast(0), rows = total - headings)
+    }
+
+    /**
      * The table as plain text for a language model: the caption, then one line per row with cells
      * separated by " | ". Stops at [maxChars] and says how many rows were left out.
      */
@@ -107,6 +128,18 @@ object TableReader : TableSummarizer {
         }
         return sb.toString().trimEnd()
     }
+
+    private fun filledGrid(table: Element): List<Row> = grid(table).filter { r -> r.cells.any { it.text.isNotEmpty() } }
+
+    /** Those in <thead>, or the rows of only <th> cells at the top. */
+    private fun headerRows(grid: List<Row>): List<Row> =
+        grid.takeWhile { it.inHead || it.cells.all { c -> c.isHeader } }.takeIf { it.size < grid.size }.orEmpty()
+
+    /** One heading per column, or null without any. Several rows combine: "2026, First quarter". */
+    private fun headings(grid: List<Row>, headerRows: List<Row>): List<String>? =
+        if (headerRows.isEmpty()) null else (0 until grid.maxOf { it.cells.size }).map { col ->
+            headerRows.mapNotNull { r -> r.cells.getOrNull(col)?.text?.takeIf { it.isNotEmpty() } }.distinct().joinToString(", ")
+        }
 
     private fun rows(table: Element): List<Element> =
         table.select("tr").filter { it.closest("table") === table }
@@ -166,6 +199,8 @@ object TableReader : TableSummarizer {
     }
 
     private const val MAX_SPAN = 50
+    /** The last line of [toPlainText] when the table didn't fit. */
+    private val ROWS_LEFT_OUT = Regex("""\((\d+) more rows not shown\)$""")
     /** Marks Murmur adds to its own paragraphs (code read in a cell, for example). */
     private val PRIVATE_USE = Regex("[\\uE000-\\uE0FF]")
 }

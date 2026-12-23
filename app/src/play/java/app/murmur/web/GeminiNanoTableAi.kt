@@ -132,7 +132,8 @@ class GeminiNanoTableAi(private val scope: CoroutineScope) : TableAi {
         const val PROMPT =
             "Summarize this table for someone who is listening to it, not reading it. " +
                 "Write 2 to 4 short sentences in plain language. Say what the table compares, " +
-                "point out the highest and lowest values and any clear pattern, and don't list every row. " +
+                "point out any clear pattern, and don't list every row. " +
+                "Don't say which values are the highest or lowest; those are read separately. " +
                 "Use only facts from the table, and don't guess what kind of things the rows describe. Write plain text with no markdown, lists or headings. " +
                 "Cells are separated by \" | \" and the first row is usually the header.\n\nTable:\n"
     }

@@ -55,6 +55,10 @@ data class PendingTable(
     /** The table as plain text for the model. */
     val text: String,
     val caption: String? = null,
+    /** Read before the summary: how many rows it covers, when the table was too long for the model. */
+    val coverage: String? = null,
+    /** Read after the summary: the highest and lowest values, calculated from the table. */
+    val extremes: List<String> = emptyList(),
     /** The row-by-row paragraphs in the document now, replaced by the summary later. */
     val paragraphs: List<String>,
 )

@@ -106,6 +106,48 @@ class TableSummariesTest {
         assertEquals(rowByRow.first(), out.first())
     }
 
+    private val longTable = "| City | Rainfall |\n| --- | --- |\n" + (1..300).joinToString("\n") { "| City number $it | ${it * 3} in |" }
+    private val longTableEnd = listOf(
+        "The highest and lowest values are from all 300 rows.",
+        "Highest Rainfall: 900 in, City number 300. Lowest Rainfall: 3 in, City number 1.",
+    )
+
+    private fun pasteLong(ai: TableAi) = runBlocking {
+        TableSummaries.extract(summarize, ai, defer = { doc, later -> doc.copy(pendingTables = later) }) { tables ->
+            PlainText.toDocument(longTable, "Rain", TableMode.SUMMARIZE, tables)
+        }
+    }
+
+    @Test fun aSummaryOfPartOfATableSaysSoAndHighsAndLowsCoverEveryRow() {
+        val ai = FakeAi { "Rainfall rises steadily from each city to the next." }
+        val out = pasteLong(ai).chapters.single().paragraphs
+        val shown = ai.asked.single().lines().count { it.startsWith("City number") }
+        assertTrue(shown in 50..299)
+        assertEquals(
+            listOf("Table summary.", "This summary covers the first $shown of 300 rows.", "Rainfall rises steadily from each city to the next.") + longTableEnd,
+            out,
+        )
+    }
+
+    @Test fun aPostponedSummaryOfPartOfATableSaysSoToo() {
+        val doc = pasteLong(FakeAi { throw TableAiUnavailableNow("Background usage is blocked") })
+        val later = runBlocking {
+            TableSummaries.completePending(doc, FakeAi { "Rainfall rises steadily from each city to the next." }, byAi = false)
+        }!!
+        val out = later.chapters.single().paragraphs
+        assertTrue(out[1].matches(Regex("This summary covers the first \\d+ of 300 rows\\.")))
+        assertEquals(longTableEnd, out.takeLast(2))
+    }
+
+    @Test fun aTableTooWideForTheModelIsReadByRow() {
+        fun row(cell: String) = (1..60).joinToString(" | ", "| ", " |") { "$cell column number $it with a rather long name to read" }
+        val md = row("Heading") + "\n" + (1..60).joinToString("|", "|", "|") { "---" } + "\n" + (1..5).joinToString("\n") { row("Row $it") }
+        val ai = FakeAi { "Should not be used at all here." }
+        val out = runBlocking { TableSummaries.extract(summarize, ai) { tables -> PlainText.toDocument(md, "Wide", TableMode.SUMMARIZE, tables) } }
+        assertTrue(ai.asked.isEmpty())
+        assertEquals("End of table.", out.chapters.single().paragraphs.last())
+    }
+
     @Test fun stillBlockedChangesNothing() {
         val blocked = FakeAi { throw TableAiUnavailableNow("Background usage is blocked") }
         val doc = runDeferred(blocked)
@@ -146,7 +188,15 @@ class TableSummariesTest {
         assertEquals(rowByRow, paste(null))
         assertEquals(rowByRow, paste(FakeAi { null }))
         val summarized = paste(FakeAi { "City 6 gets the most rain and City 1 the least." })
-        assertEquals(listOf("Rainfall by city.", "Table summary.", "City 6 gets the most rain and City 1 the least."), summarized)
+        assertEquals(
+            listOf(
+                "Rainfall by city.",
+                "Table summary.",
+                "City 6 gets the most rain and City 1 the least.",
+                "Highest Rainfall: 18 in, City 6. Lowest Rainfall: 3 in, City 1.",
+            ),
+            summarized,
+        )
     }
 
     @Test fun cleanRemovesMarkdownAndPreamble() {
