@@ -329,13 +329,13 @@ private suspend fun SpeakRequest.importContent(context: Context, onStage: (Strin
     return when {
         uri != null -> {
             require(SpeakRequest.isSharedContent(context, uri)) { "Not a shared file: $uri" }
-            c.imports.save(c.importer.fromUri(uri, mime))
+            c.imports.save(c.importer.fromUri(uri, mime, onStage = onStage))
         }
         sharedFile != null -> {
             val f = sharedFile(context) ?: error("Nothing to read")
             try {
                 // The display name after the "shared-<number>-" prefix, for the title and file type.
-                c.imports.save(c.importer.fromUri(android.net.Uri.fromFile(f), mime, f.name.substringAfter('-').substringAfter('-')))
+                c.imports.save(c.importer.fromUri(android.net.Uri.fromFile(f), mime, f.name.substringAfter('-').substringAfter('-'), onStage))
             } finally {
                 f.delete()
             }

@@ -16,6 +16,7 @@ import app.murmur.text.PdfTextCleaner
 import app.murmur.text.PlainText
 import app.murmur.text.OcrLayout
 import app.murmur.text.OcrLine
+import app.murmur.text.ScannedPages
 import app.murmur.web.CodeMode
 import app.murmur.web.TableAi
 import app.murmur.web.TableMode
@@ -25,8 +26,9 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
-import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
 import java.io.File
@@ -88,15 +90,21 @@ class Importer(
         }
     }
 
-    suspend fun fromUri(uri: Uri, mimeHint: String? = null, nameHint: String? = null): Imported = withContext(Dispatchers.IO) {
+    /** @param onStage short progress text, such as which scanned page is being recognized. */
+    suspend fun fromUri(
+        uri: Uri,
+        mimeHint: String? = null,
+        nameHint: String? = null,
+        onStage: (String) -> Unit = {},
+    ): Imported = withContext(Dispatchers.IO) {
         try {
-            importUri(uri, mimeHint, nameHint)
+            importUri(uri, mimeHint, nameHint, onStage)
         } catch (e: OutOfMemoryError) {
             throw ImportException("This file is too large to import")
         }
     }
 
-    private suspend fun importUri(uri: Uri, mimeHint: String?, nameHint: String?): Imported {
+    private suspend fun importUri(uri: Uri, mimeHint: String?, nameHint: String?, onStage: (String) -> Unit): Imported {
         val resolver = context.contentResolver
         val mime = mimeHint?.takeIf { it != "*/*" } ?: resolver.getType(uri).orEmpty()
         val name = nameHint ?: displayName(uri) ?: uri.lastPathSegment ?: "Document"
@@ -106,7 +114,7 @@ class Importer(
         return when {
             // Books and PDFs are parsed from a file of their own, not held in memory whole.
             mime == "application/pdf" || lower.endsWith(".pdf") ->
-                keepingFile(".pdf", ::copyTo) { Imported(extractPdf(it, name), name, KIND_PDF, original = it) }
+                keepingFile(".pdf", ::copyTo) { Imported(extractPdf(it, name, onStage), name, KIND_PDF, original = it) }
             mime.startsWith("image/") || IMAGE_EXTENSIONS.any { lower.endsWith(it) } -> {
                 val reader = pageReader ?: throw ImportException("Reading text in images isn't available in this version of Murmur")
                 val ext = IMAGE_EXTENSIONS.firstOrNull { lower.endsWith(it) } ?: ".${mime.substringAfter('/').ifBlank { "jpg" }}"
@@ -133,24 +141,24 @@ class Importer(
     }
 
     /** Reads a downloaded PDF; used for links that point at PDF files. */
-    suspend fun readPdf(bytes: ByteArray, name: String): Document = withContext(Dispatchers.IO) {
+    suspend fun readPdf(bytes: ByteArray, name: String, onStage: (String) -> Unit = {}): Document = withContext(Dispatchers.IO) {
         try {
-            withTempFile(".pdf", { it.writeBytes(bytes) }) { extractPdf(it, name) }
+            withTempFile(".pdf", { it.writeBytes(bytes) }) { extractPdf(it, name, onStage) }
         } catch (e: OutOfMemoryError) {
             throw ImportException("This PDF is too large to import")
         }
     }
 
     /** Re-extracts a local PDF from the library without making a second copy. */
-    internal suspend fun readSavedPdf(file: File, name: String): Document = withContext(Dispatchers.IO) {
+    internal suspend fun readSavedPdf(file: File, name: String, onStage: (String) -> Unit = {}): Document = withContext(Dispatchers.IO) {
         try {
-            extractPdf(file, name)
+            extractPdf(file, name, onStage)
         } catch (e: OutOfMemoryError) {
             throw ImportException("This PDF is too large to import")
         }
     }
 
-    private suspend fun extractPdf(file: File, name: String): Document {
+    private suspend fun extractPdf(file: File, name: String, onStage: (String) -> Unit): Document {
         if (!pdfBoxReady) {
             PDFBoxResourceLoader.init(context)
             pdfBoxReady = true
@@ -164,18 +172,23 @@ class Importer(
             throw ImportException("This PDF can't be read. It may be damaged.")
         }
         loaded.use { pdf ->
-            val stripper = PDFTextStripper().apply {
+            val stripper = PageTextStripper().apply {
                 sortByPosition = true
                 // Keep PDFBox's spacing and indentation cues distinct from hard line wraps.
                 paragraphStart = "\n"
             }
+            val kinds = ArrayList<ScannedPages.Kind>()
             val pages = (1..pdf.numberOfPages).map { page ->
+                currentCoroutineContext().ensureActive()
                 stripper.startPage = page
                 stripper.endPage = page
-                stripper.getText(pdf)
-            }.toMutableList()
-            val scanned = pages.indices.filter { i -> pages[i].count { it.isLetterOrDigit() } < MIN_PAGE_CHARS }
-            val recognized = if (scanned.isNotEmpty() && pageReader != null) recognizePages(file, scanned, pageReader) else emptyMap()
+                stripper.getText(pdf).also { kinds += ScannedPages.kind(it, stripper.imageShare) }
+            }
+            val recognized = if (pageReader != null) {
+                recognizeScans(file, kinds, pageReader, onStage)?.filter { (i, lines) -> ScannedPages.prefersRecognized(pages[i], lines) }
+            } else {
+                emptyMap()
+            }
             // Null when the pages couldn't be drawn for text recognition (an encrypted PDF, for example).
             val unreadableScans = recognized == null
             val title = pdf.documentInformation?.title?.trim()
@@ -203,10 +216,38 @@ class Importer(
     }
 
     /**
+     * Recognizes the text of the pages that need it. Pages with a little text of their own
+     * ([ScannedPages.Kind.MOSTLY_IMAGE]) can be photos in a digital PDF, so unless most of the PDF
+     * looks scanned, they never make the import fail: they keep the text they have.
+     */
+    private suspend fun recognizeScans(
+        file: File,
+        kinds: List<ScannedPages.Kind>,
+        reader: PageReader,
+        onStage: (String) -> Unit,
+    ): Map<Int, List<OcrLine>>? {
+        val blank = kinds.indices.filter { kinds[it] == ScannedPages.Kind.BLANK }
+        val scans = kinds.indices.filter { kinds[it] != ScannedPages.Kind.TEXT }
+        if (scans.isEmpty()) return emptyMap()
+        val mostlyScanned = scans.size * 2 >= kinds.size
+        val indices = if (scans.size > MAX_SCANNED_PAGES && !mostlyScanned) blank else scans
+        val required = if (mostlyScanned) scans else blank
+        return recognizePages(file, indices, required.toSet(), reader, onStage)
+    }
+
+    /**
      * Reads pages [indices] by drawing each page and recognizing the text in it, for scanned PDFs
      * (or scanned pages in an otherwise digital PDF). Returns each page's lines by page index.
+     * Pages that can't be recognized are left out, unless they're [required]. Stops between pages
+     * when the import is canceled.
      */
-    private fun recognizePages(file: File, indices: List<Int>, reader: PageReader): Map<Int, List<OcrLine>>? {
+    private suspend fun recognizePages(
+        file: File,
+        indices: List<Int>,
+        required: Set<Int>,
+        reader: PageReader,
+        onStage: (String) -> Unit,
+    ): Map<Int, List<OcrLine>>? {
         if (indices.size > MAX_SCANNED_PAGES) {
             throw ImportException("This scanned PDF has too many pages to read (over $MAX_SCANNED_PAGES)")
         }
@@ -219,8 +260,10 @@ class Importer(
         }
         val out = HashMap<Int, List<OcrLine>>()
         renderer.use {
-            for (i in indices) {
+            for ((n, i) in indices.withIndex()) {
                 if (i >= renderer.pageCount) break
+                currentCoroutineContext().ensureActive()
+                onStage("Recognizing text: page ${n + 1} of ${indices.size}")
                 renderer.openPage(i).use { page ->
                     // About 200 dpi for a letter-size page: clear enough for small print.
                     val scale = (OCR_WIDTH_PX.toFloat() / page.width).coerceAtMost(4f)
@@ -229,6 +272,8 @@ class Importer(
                         bitmap.eraseColor(Color.WHITE)
                         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         out[i] = reader.read(bitmap)
+                    } catch (e: ImportException) {
+                        if (i in required) throw e
                     } finally {
                         bitmap.recycle()
                     }
@@ -348,8 +393,6 @@ class Importer(
     companion object {
         /** Larger text files are refused rather than risking running out of memory. */
         private const val MAX_TEXT_BYTES = 20_000_000
-        /** A page with fewer letters and digits than this is treated as scanned. */
-        private const val MIN_PAGE_CHARS = 20
         /** Each scanned page takes about a second to read. */
         private const val MAX_SCANNED_PAGES = 500
         private const val OCR_WIDTH_PX = 1700

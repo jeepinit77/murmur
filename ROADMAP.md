@@ -283,10 +283,12 @@ Control voice previews on the Voice screen while one is playing.
 
 ### Scanned PDFs — Done (play build)
 PDFs without a text layer, or with some scanned pages, are read with ML Kit text recognition on the phone ([MlKitPageReader.kt](app/src/play/java/app/murmur/library/MlKitPageReader.kt)).
-- A page with fewer than 20 letters and digits is drawn at about 200 dpi and its text recognized. Pages with a text layer are unchanged.
+- A page with fewer than 20 letters and digits is drawn at about 200 dpi and its text recognized. Pages with a full text layer are unchanged.
+- A page with a little text (under 300 letters and digits) whose images cover at least half of it is recognized too, such as a scan stamped "Scanned with CamScanner". The recognized text is used only when it has at least twice as much; otherwise the page keeps its own text, such as a photo's caption ([ScannedPages.kt](core/text/src/main/kotlin/app/murmur/text/ScannedPages.kt)).
+- The import shows which page is being recognized, and Cancel stops after the current page.
 - Google Play services downloads the model (when Murmur is installed), so the app stays the same size. Until it has, the import fails with a message to try again in a few minutes.
 - Latin script only (English, Spanish, French, German and so on). Up to 500 scanned pages, about a second each.
-- Not yet: progress while a long scan is read (the import shows Preparing until it's done), and other scripts (Chinese, Japanese, Korean, Devanagari models exist).
+- Not yet: other scripts (Chinese, Japanese, Korean, Devanagari models exist); a scanned area on a page that also has plenty of text; progress and Cancel for a PDF opened with "Open with", which only plays the loading sound.
 - The foss build has no text recognition; scanned PDFs show "This PDF has no text layer (it may be a scan)". Tesseract would work there but adds a lot to the app's size.
 
 ### Images and original files — Done
@@ -302,7 +304,6 @@ Use where each piece of text is on the page (PDFBox's text positions) rather tha
 - Footnotes at the bottom of a page left out or read at the end, and footnote numbers in the text left out
 - Running headers and footers found by position as well as by repeated text
 - Tables, the same way text recognition finds them in scans
-- Progress and Cancel while scanned pages are recognized
 
 ### More formats — Idea
 - EPUB chapter names from the book's table of contents

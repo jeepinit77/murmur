@@ -27,7 +27,7 @@ class WebImport(val imported: Imported, val urlKeys: List<String>, val iconUrls:
 class WebImporter(
     private val fetcher: PageFetcher,
     private val renderer: WebViewRenderer,
-    private val pdf: suspend (bytes: ByteArray, name: String) -> Document,
+    private val pdf: suspend (bytes: ByteArray, name: String, onStage: (String) -> Unit) -> Document,
     /** Summarizes tables in [TableMode.SUMMARIZE]; null where no on-device model is available. */
     private val tableAi: TableAi? = null,
 ) {
@@ -80,7 +80,7 @@ class WebImporter(
         when {
             page.isPdf -> {
                 val name = page.finalUrl.substringBefore('?').substringAfterLast('/').ifBlank { "Document.pdf" }
-                val doc = pdf(page.bytes, name)
+                val doc = pdf(page.bytes, name, onStage)
                 return WebImport(Imported(doc, page.finalUrl, Importer.KIND_PDF), keys.toList())
             }
             page.isPlainText -> {

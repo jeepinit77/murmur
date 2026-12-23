@@ -230,6 +230,7 @@ private fun ReaderScreenBody(
     var detailsId by remember { mutableStateOf<String?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var reloading by remember { mutableStateOf(false) }
+    var reloadStage by remember { mutableStateOf<String?>(null) }
     val reader = c.reader
     val state by reader.state.collectAsStateWithLifecycle()
     val content by reader.content.collectAsStateWithLifecycle()
@@ -634,7 +635,7 @@ private fun ReaderScreenBody(
                                         reloading = true
                                         scope.launch {
                                             try {
-                                                val updated = c.refreshItem(meta.id)
+                                                val updated = c.refreshItem(meta.id) { reloadStage = it }
                                                 if (readingCopy?.docId == meta.id) {
                                                     readingCopy = withContext(Dispatchers.Default) {
                                                         ReaderContent(meta.id, updated, SentenceSegmenter().segment(updated))
@@ -646,6 +647,7 @@ private fun ReaderScreenBody(
                                                 Toast.makeText(context, e.message ?: "Couldn't refresh the text", Toast.LENGTH_LONG).show()
                                             } finally {
                                                 reloading = false
+                                                reloadStage = null
                                             }
                                         }
                                     },
@@ -708,7 +710,12 @@ private fun ReaderScreenBody(
                             },
                         )
                 }
-                if (reloading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (reloading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    reloadStage?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                    }
+                }
                 state.notice?.let { notice ->
                     Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
                         Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -139,7 +139,7 @@ class Imports(
             val image = meta.hasSavedImage
             val file = withContext(Dispatchers.IO) { meta.takeIf { it.hasSavedPdf || image }?.let(library::originalFile) }
                 ?: throw ImportException(if (image) "The original image is no longer on this phone" else "The original PDF is no longer on this phone")
-            val doc = if (image) importer.readSavedImage(file, meta.source) else importer.readSavedPdf(file, meta.source)
+            val doc = if (image) importer.readSavedImage(file, meta.source) else importer.readSavedPdf(file, meta.source, onStage)
             Imported(doc, meta.source, meta.kind)
         }
         val doc = imported.document

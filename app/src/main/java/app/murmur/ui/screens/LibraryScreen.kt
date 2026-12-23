@@ -2,6 +2,8 @@ package app.murmur.ui.screens
 
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.CompletableDeferred
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarHostState
@@ -190,6 +192,7 @@ fun LibraryScreen(
     var detailsId by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var stage by remember { mutableStateOf<String?>(null) }
+    var importJob by remember { mutableStateOf<Job?>(null) }
     val speed by c.settings.speed.collectAsStateWithLifecycle()
     var clipboardLink by remember { mutableStateOf<SharedLink?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -268,7 +271,7 @@ fun LibraryScreen(
     fun doImport(block: suspend (onStage: (String) -> Unit) -> Imports.Outcome) {
         busy = true
         val command = c.reader.beginSelection()
-        scope.launch {
+        importJob = scope.launch {
             val loading = c.workingSounds.documentLoad()
             try {
                 val outcome = block { stage = it }
@@ -280,6 +283,8 @@ fun LibraryScreen(
                 if (!opened) return@launch
                 c.reader.state.value.notice?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
                 onOpen(outcome.meta.id)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: PendingImportException) {
                 c.cues.playError()
                 Toast.makeText(context, "${e.message}. ${context.getString(R.string.saved_for_later)}", Toast.LENGTH_LONG).show()
@@ -298,7 +303,7 @@ fun LibraryScreen(
     fun refresh(id: String) {
         if (busy) return
         busy = true
-        scope.launch {
+        importJob = scope.launch {
             try {
                 c.refreshItem(id) { stage = it }
             } catch (e: CancellationException) {
@@ -313,7 +318,7 @@ fun LibraryScreen(
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) doImport { c.imports.withOrigin(Origin.PICKER) { c.imports.save(c.importer.fromUri(uri)) } }
+        if (uri != null) doImport { onStage -> c.imports.withOrigin(Origin.PICKER) { c.imports.save(c.importer.fromUri(uri, onStage = onStage)) } }
     }
 
     Scaffold(
@@ -435,8 +440,9 @@ fun LibraryScreen(
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (busy) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
-                stage?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stage.orEmpty(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { importJob?.cancel() }) { Text(stringResource(R.string.cancel)) }
                 }
             }
             clipboardLink?.let { link ->
