@@ -220,7 +220,7 @@ Read numbers and symbols the way a person would, instead of leaving them to the 
 - AI summaries end with the highest and lowest value of up to 3 number columns, calculated from every row instead of by the model ([TableExtremes.kt](core/text/src/main/kotlin/app/murmur/web/TableExtremes.kt)), and say how many rows they cover when a table is too long for the model (done). Next: read the calculated values without AI too, and add totals
 - Units from a column heading ("Price ($)") attached to each value
 - Don't repeat long column headings on every row of a long table
-- Tables in digital PDFs, using the text positions (see Better PDF layout)
+- Tables in digital PDFs, using the text positions (done; see Better PDF layout)
 
 ### Change table and code reading for the current article — Planned
 Switch how the open article handles tables while listening, without changing the default in Settings.
@@ -302,7 +302,8 @@ Use where each piece of text is on the page (PDFBox's text positions) rather tha
 - Headings found by font size, as chapters; PDF bookmarks as chapters when there are any
 - Footnotes at the bottom of a page left out or read at the end, and footnote numbers in the text left out
 - Running headers and footers found by position as well as by repeated text
-- Tables, the same way text recognition finds them in scans
+- Done: tables follow the **Tables** setting ([PdfTables.kt](core/text/src/main/kotlin/app/murmur/text/PdfTables.kt)). Lined-up text counts as a table only with a column of numbers or lines drawn around the rows, so contents pages, lists and authors' names stay text. When tables hold most of a PDF's text, they're read even on **Skip**.
+- Tables that go on over a page break as one table, with the headings from the first page
 
 ### More formats — Idea
 - EPUB chapter names from the book's table of contents

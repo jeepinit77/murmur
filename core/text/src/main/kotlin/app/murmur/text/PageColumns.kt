@@ -1,8 +1,5 @@
 package app.murmur.text
 
-/** One letter (or a few) on a page: its left and right edges, the line it stands on, and its size. */
-data class Glyph(val text: String, val left: Float, val right: Float, val baseline: Float, val size: Float)
-
 /** A part of a page to read on its own. Edges can be infinite, so nothing on the page is lost. */
 data class PageRegion(val left: Float, val top: Float, val right: Float, val bottom: Float) {
     fun contains(x: Float, baseline: Float) = x >= left && x < right && baseline >= top && baseline < bottom
@@ -15,8 +12,6 @@ data class PageRegion(val left: Float, val top: Float, val right: Float, val bot
  * too, but in short cells rather than lines that run on, so they stay whole.
  */
 object PageColumns {
-    /** A gap this wide, in letter sizes, separates columns (or a justified line's words, harmlessly). */
-    private const val GAP = 0.75f
     /** The narrowest column, as a share of the text's width. */
     private const val MIN_WIDTH = 0.18f
     /** Lines of prose each side needs in one band before the page counts as having columns. */
@@ -27,14 +22,11 @@ object PageColumns {
     /** Most columns side by side: two splits, each side split again. */
     private const val MAX_DEPTH = 2
 
-    /** Letters with no wide gap between them. */
-    private class Run(val left: Float, val right: Float, val baseline: Float, val size: Float, val chars: Int, val startsLower: Boolean)
-
     private val WHOLE_PAGE = PageRegion(Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
 
     /** The page's regions in reading order; just one, the whole page, when it has no columns. */
     fun regions(glyphs: List<Glyph>): List<PageRegion> {
-        val rows = rows(glyphs.filter { it.text.isNotBlank() && it.size > 0 })
+        val rows = PageRows.rows(glyphs)
         if (rows.size < MIN_LINES) return listOf(WHOLE_PAGE)
         val runs = rows.flatten()
         val pageWidth = runs.maxOf { it.right } - runs.minOf { it.left }
@@ -148,32 +140,5 @@ object PageColumns {
         val usual = rows.flatten().map { it.size }.sorted().let { it[it.size / 2] }
         val title = rows.takeWhile { it.size == 1 && it[0].size >= usual * 1.3f }
         return edge(rows) + title + edge(rows.asReversed())
-    }
-
-    /** Letters on the same line, split into runs at wide gaps. */
-    private fun rows(glyphs: List<Glyph>): List<List<Run>> {
-        val rows = ArrayList<MutableList<Glyph>>()
-        for (g in glyphs.sortedBy { it.baseline }) {
-            val row = rows.lastOrNull()
-            if (row != null && g.baseline - row.first().baseline <= 0.3f * g.size) row += g else rows += mutableListOf(g)
-        }
-        return rows.map { row ->
-            val runs = ArrayList<Run>()
-            val current = ArrayList<Glyph>()
-            fun flush() {
-                if (current.isEmpty()) return
-                runs += Run(
-                    current.minOf { it.left }, current.maxOf { it.right }, row.first().baseline, current.maxOf { it.size },
-                    current.sumOf { it.text.length }, current.first().text.first().isLowerCase(),
-                )
-                current.clear()
-            }
-            for (g in row.sortedBy { it.left }) {
-                if (current.isNotEmpty() && g.left - current.last().right > GAP * g.size) flush()
-                current += g
-            }
-            flush()
-            runs
-        }
     }
 }

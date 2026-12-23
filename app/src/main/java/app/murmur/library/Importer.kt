@@ -12,6 +12,7 @@ import app.murmur.text.Document
 import app.murmur.text.EpubParser
 import app.murmur.settings.Settings
 import app.murmur.text.HtmlText
+import app.murmur.text.PageText
 import app.murmur.text.PdfTextCleaner
 import app.murmur.text.PlainText
 import app.murmur.text.OcrLayout
@@ -180,10 +181,10 @@ class Importer(
             val kinds = ArrayList<ScannedPages.Kind>()
             val pages = (1..pdf.numberOfPages).map { page ->
                 currentCoroutineContext().ensureActive()
-                stripper.pageText(pdf, page).also { kinds += ScannedPages.kind(it, stripper.imageShare) }
+                stripper.pageText(pdf, page).also { kinds += ScannedPages.kind(it.plain, stripper.imageShare) }
             }
             val recognized = if (pageReader != null) {
-                recognizeScans(file, kinds, pageReader, onStage)?.filter { (i, lines) -> ScannedPages.prefersRecognized(pages[i], lines) }
+                recognizeScans(file, kinds, pageReader, onStage)?.filter { (i, lines) -> ScannedPages.prefersRecognized(pages[i].plain, lines) }
             } else {
                 emptyMap()
             }
@@ -192,13 +193,12 @@ class Importer(
             val title = pdf.documentInformation?.title?.trim()
                 ?.takeUnless { it.isEmpty() || it.startsWith("Microsoft Word - ", ignoreCase = true) }
                 ?: name.substringBeforeLast('.')
-            val doc = if (recognized.isNullOrEmpty()) {
-                PdfTextCleaner.clean(title, pages)
-            } else {
-                withTables { mode, tables, _ ->
-                    val text = pages.mapIndexed { i, page -> recognized[i]?.let { OcrLayout.text(it, mode, tables) } ?: page }
-                    PdfTextCleaner.clean(title, text)
+            val keepTables = PageText.mostlyTables(pages)
+            val doc = withTables { mode, tables, _ ->
+                val text = pages.mapIndexed { i, page ->
+                    recognized?.get(i)?.let { OcrLayout.text(it, mode, tables) } ?: page.read(mode, tables, keepTables)
                 }
+                PdfTextCleaner.clean(title, text)
             }
             if (doc.isEmpty) {
                 throw ImportException(
