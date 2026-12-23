@@ -21,6 +21,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -31,9 +32,13 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.*
 import org.junit.Test
 import org.mockito.Mockito.*
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -131,6 +136,48 @@ class ReaderTest {
                 verify(output).release()
             }
         } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test fun shortSentencesAreSynthesizedHalfAMinuteAheadWithTheirPauses() = runTest(timeout = 15.seconds) {
+        val output = mock(AudioTrack::class.java)
+        val released = CompletableDeferred<Unit>()
+        doAnswer { released.complete(Unit); null }.`when`(output).release()
+        val firstWrite = CompletableDeferred<Int>()
+        val unblock = CountDownLatch(1)
+        `when`(output.write(any(FloatArray::class.java), anyInt(), anyInt(), anyInt())).thenAnswer {
+            firstWrite.complete(it.getArgument<FloatArray>(0).size)
+            unblock.await() // The first sentence is still playing.
+            it.getArgument<Int>(2)
+        }
+        val synthesized = AtomicInteger()
+        val pcm = object : PcmVoiceSource by mock(PcmVoiceSource::class.java) {
+            override suspend fun synthesize(voice: Voice, text: String, speed: Float): Audio {
+                synthesized.incrementAndGet()
+                return Audio(FloatArray(16000) { 0.1f }, 16000)
+            }
+        }
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            mockStatic(Log::class.java).use {
+                reader = createReader(pcm, output)
+                reader.open("a", article("Hello there. ".repeat(100).trim()), autoplay = true)
+                // One second of speech and the 90 ms pause after it, in one piece.
+                assertEquals(16000 + 1440, firstWrite.await())
+                // The one playing, and as many 1,090 ms sentences as it takes to reach the limit.
+                val expected = 1 + (Reader.LOOKAHEAD_MS / 1090 + 1).toInt()
+                withContext(Dispatchers.Default) {
+                    withTimeoutOrNull(5.seconds) { while (synthesized.get() < expected) delay(10) }
+                    delay(200) // Nothing more is synthesized past the limit.
+                }
+                assertEquals(expected, synthesized.get())
+                reader.pause()
+                unblock.countDown()
+                released.await()
+            }
+        } finally {
+            unblock.countDown()
             Dispatchers.resetMain()
         }
     }

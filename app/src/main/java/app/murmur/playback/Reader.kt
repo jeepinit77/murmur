@@ -32,6 +32,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -499,7 +500,8 @@ class Reader(
 
     // ---- Streaming pipeline --------------------------------------------------------------
 
-    private class Chunk(val index: Int, val samples: FloatArray, val sampleRate: Int)
+    /** Speech for segment [index], with the pause after it when it ends the segment. */
+    private class Chunk(val index: Int, val samples: FloatArray, val sampleRate: Int, val heardMs: Long)
 
     private fun startLoop(content: ReaderContent, from: Int) {
         _state.update { it.copy(buffering = true) }
@@ -540,7 +542,11 @@ class Reader(
         playJob?.start()
     }
 
-    /** Synthesizes a few segments ahead while an [AudioTrack] plays what is ready. */
+    /**
+     * Synthesizes up to [LOOKAHEAD_MS] of speech ahead while an [AudioTrack] plays what is ready.
+     * Measured in time rather than sentences, because a few short lines of dialogue last only a
+     * few seconds, less than a long sentence can take to synthesize on a phone slowed by heat.
+     */
     private suspend fun streamPcm(source: PcmVoiceSource, voice: Voice, content: ReaderContent, from: Int) = coroutineScope {
         val speed = _state.value.speed
         // Neural models sound best up to ~1.6x; go faster with pitch-preserving time-stretch.
@@ -549,26 +555,41 @@ class Reader(
         val pauseShort = 90
         val pausePara = settings.paragraphPauseMs.value
 
-        val chunks = Channel<Chunk>(capacity = LOOKAHEAD)
+        fun heardMs(frames: Long, rate: Int) = (frames * 1000 / rate / trackSpeed).toLong()
+
+        val chunks = Channel<Chunk>(Channel.UNLIMITED) // limited by aheadMs instead
+        val aheadMs = MutableStateFlow(0L)
         launch(Dispatchers.Default) {
             try {
                 var first = true
                 for (i in from until content.segments.size) {
                     val seg = content.segments[i]
                     val text = SpeechText.normalize(seg.text)
-                    val pieces = if (first) SpeechText.splitForFastStart(text) else listOf(text)
+                    val pieces = (if (first) SpeechText.splitForFastStart(text) else listOf(text)).filter(::isSpeakable)
                     first = false
-                    var rate = 0
                     for ((p, piece) in pieces.withIndex()) {
-                        if (!isSpeakable(piece)) continue
+                        aheadMs.first { it < LOOKAHEAD_MS }
+                        val last = p == pieces.lastIndex
                         // The sentence's last piece always ends like a sentence (see SpeechText.forVoice).
-                        val input = if (p == pieces.lastIndex) SpeechText.forVoice(piece) else piece
+                        val input = if (last) SpeechText.forVoice(piece) else piece
+                        val started = now()
                         val audio = source.synthesize(voice, input, modelSpeed)
-                        rate = audio.sampleRate
-                        chunks.send(Chunk(i, Pcm.fadeEdges(Pcm.trimSilence(audio.samples, rate), rate), rate))
-                    }
-                    if (rate > 0) {
-                        chunks.send(Chunk(i, Pcm.silence(rate, if (seg.endsParagraph) pausePara else pauseShort), rate))
+                        val tookMs = now() - started
+                        val rate = audio.sampleRate
+                        val speech = Pcm.fadeEdges(Pcm.trimSilence(audio.samples, rate), rate)
+                        val speechMs = heardMs(speech.size.toLong(), rate)
+                        // Logged to help explain gaps in playback.
+                        if (tookMs > speechMs) {
+                            PlaybackLog.w(TAG, "Sentence $i took $tookMs ms to generate $speechMs ms of speech")
+                        }
+                        val samples = when {
+                            !last -> speech
+                            seg.endsParagraph -> speech + Pcm.silence(rate, pausePara)
+                            else -> speech + Pcm.silence(rate, pauseShort)
+                        }
+                        val chunk = Chunk(i, samples, rate, heardMs(samples.size.toLong(), rate))
+                        aheadMs.update { it + chunk.heardMs }
+                        chunks.send(chunk)
                     }
                 }
                 chunks.close()
@@ -587,7 +608,17 @@ class Reader(
             // Every track made here is released here: when the article ends, and when playback is
             // cancelled (pause, seek, speed change) even if a newer track replaced it meanwhile.
             try {
-                for (chunk in chunks) {
+                val ready = chunks.iterator()
+                while (true) {
+                    val bufferedMs = t?.let { heardMs(written - it.framesPlayed(), rate) }
+                    val asked = now()
+                    if (!ready.hasNext()) break
+                    val chunk = ready.next()
+                    aheadMs.update { it - chunk.heardMs }
+                    val silentMs = if (bufferedMs == null) 0 else now() - asked - bufferedMs
+                    if (silentMs > LOGGED_GAP_MS) {
+                        PlaybackLog.w(TAG, "Silent for $silentMs ms waiting for sentence ${chunk.index}")
+                    }
                     if (t == null || rate != chunk.sampleRate) {
                         t?.let { releaseTrack(it) }
                         t = newTrack(chunk.sampleRate, trackSpeed)
@@ -612,7 +643,7 @@ class Reader(
                 val output = t ?: return@withContext
                 // A stopped audio device must not leave the player silently draining forever.
                 withTimeoutOrNull(5_000L) {
-                    while ((output.playbackHeadPosition.toLong() and 0xffffffffL) < written) delay(50)
+                    while (output.framesPlayed() < written) delay(50)
                 } ?: error("Audio output stalled. Tap Play to try again.")
             } finally {
                 t?.let { releaseTrack(it) }
@@ -727,6 +758,8 @@ class Reader(
         return samples.size.toLong()
     }
 
+    private fun AudioTrack.framesPlayed(): Long = playbackHeadPosition.toLong() and 0xffffffffL
+
     private suspend fun releaseTrack(t: AudioTrack) = withContext(NonCancellable) {
         // Cancellation must not skip release on the dispatch back to the writer thread.
         withContext(Dispatchers.Main.immediate) {
@@ -810,7 +843,10 @@ class Reader(
         /** After being paused this long, Play from headphones, cars and other devices is ignored. */
         const val DEVICE_PLAY_LIMIT_MS = 15 * 60_000L
         private const val DUCK_VOLUME = 0.25f
-        private const val LOOKAHEAD = 4
+        /** How much speech to have ready, as heard at the current speed. */
+        internal const val LOOKAHEAD_MS = 30_000L
+        /** Silences longer than this while waiting for speech are logged. */
+        private const val LOGGED_GAP_MS = 100L
         private const val MAX_MODEL_SPEED = 1.6f
         private val RETRY_DELAYS_MS = longArrayOf(300, 800, 2000)
     }
