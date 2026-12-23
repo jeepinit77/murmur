@@ -40,6 +40,16 @@ class TableExtremesTest {
         assertEquals(emptyList<String>(), extremes("Team | Finish", "Bears | 4th", "Lions | 5th", "Rams | 6th"))
     }
 
+    @Test fun chartPositionsAreNotAmountsButPeakHeightsAre() {
+        for (heading in listOf("Peak", "Chart position", "US peak")) {
+            assertEquals(heading, emptyList<String>(), extremes("Title | $heading", "First | 1", "Second | 44", "Third | 3"))
+        }
+        assertEquals(
+            listOf("Highest Peak: 14,505 ft, Whitney. Lowest Peak: 6,288 ft, Washington."),
+            extremes("Mountain | Peak", "Whitney | 14,505 ft", "Washington | 6,288 ft", "Rainier | 14,410 ft"),
+        )
+    }
+
     @Test fun rowsCanBeNamedByYear() {
         assertEquals(
             listOf("Highest Visitors: 900, 2025. Lowest Visitors: 300, 2023."),

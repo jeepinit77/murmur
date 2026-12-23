@@ -15,7 +15,10 @@ internal object TableExtremes {
     /** "4th", "5 pm": places and times, not amounts. */
     private val NOT_AMOUNT = Regex("""(?:st|nd|rd|th|[ap]\.?m\.?)""", RegexOption.IGNORE_CASE)
     /** Numbers that name or order a row instead of measuring it. */
-    private val NAMING_HEADING = Regex("""(?:#|no\.?|number|rank|ranking|position|pos\.?|id|code|zip|zip code|year|date|day|month|week|phone)""", RegexOption.IGNORE_CASE)
+    private val NAMING_HEADING = Regex("""(?:#|no\.?|number|(?:.* )?(?:rank|ranking|position)|pos\.?|id|code|zip|zip code|year|date|day|month|week|phone)""", RegexOption.IGNORE_CASE)
+    /** A chart position, unless the values are clearly amounts ("Peak: 14,505 ft"). */
+    private val PEAK_HEADING = Regex("""(?:.* )?peak""", RegexOption.IGNORE_CASE)
+    private const val MAX_POSITION = 999.0
     private val TOTAL = Regex("""(?:(?:grand |sub-?)?totals?|sum|average|avg\.?|mean|median|overall|combined)\b.*""", RegexOption.IGNORE_CASE)
 
     private class Value(val row: Int, val text: String, val number: Double, val unit: String, val hasPoint: Boolean, val threeDecimals: Boolean)
@@ -68,6 +71,8 @@ internal object TableExtremes {
 
     private fun isAmount(heading: String, values: List<Value>): Boolean {
         if (heading.isEmpty() || NAMING_HEADING.matches(heading.trim())) return false
+        val positions = PEAK_HEADING.matches(heading.trim()) && values.all { it.unit == "|" && !it.hasPoint && it.number in 1.0..MAX_POSITION }
+        if (positions) return false
         val years = values.all { it.unit == "|" && !it.hasPoint && it.number in 1800.0..2100.0 && ',' !in it.text }
         return !years
     }
