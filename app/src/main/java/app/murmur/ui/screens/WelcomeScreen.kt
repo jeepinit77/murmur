@@ -89,6 +89,8 @@ import app.murmur.notifications.NotificationReaderService
 import app.murmur.ui.library.AppLogo
 import app.murmur.ui.theme.LocalAccentColors
 import androidx.compose.ui.graphics.luminance
+import app.murmur.voice.DeviceProfile
+import app.murmur.voice.DeviceTier
 import app.murmur.voice.DownloadState
 import app.murmur.voice.Voice
 import app.murmur.voice.VoicePackage
@@ -117,6 +119,7 @@ fun WelcomeScreen(onDone: () -> Unit) {
     fun startChosenDownload() {
         val pkgId = chosenPackage ?: return
         val voice = c.voices.voices.value.firstOrNull { it.pkg.id == pkgId } ?: return
+        c.voices.selectOnInstall(pkgId)
         if (c.voices.voices.value.none { it.pkg.id == pkgId && it.id in c.voices.installed.value }) {
             c.voices.sourceOf(voice).download(voice)
         }
@@ -330,27 +333,54 @@ private fun WelcomeIntro() {
 private class VoiceChoice(val pkg: VoicePackage, val voices: List<Voice>, val reason: String)
 
 /**
- * Up to three downloads for the phone's language: the most natural, the smallest quick-starting
- * one, and Google's voices when the phone has them.
+ * Up to three downloads for the phone's language, ordered for [profile]:
+ * - LOW RAM: lightest/fastest pack first, then Kokoro (noted as heavier), then Google if available.
+ * - MID: Kokoro (int8) first, then the lighter pack, then Google if available.
+ * - HIGH: Google voices first when supported, then Kokoro (int8), then the lighter pack.
  */
-private fun voiceChoices(all: List<Voice>): List<VoiceChoice> {
+private fun voiceChoices(all: List<Voice>, profile: DeviceProfile): List<VoiceChoice> {
     val language = Locale.getDefault().language
     val country = Locale.getDefault().toLanguageTag()
     val packages = all.filter { Locale.forLanguageTag(it.language).language == language }
         .groupBy { it.pkg.id }.values.map { it.first().pkg to it }
     if (packages.isEmpty()) return emptyList()
-    val notGoogle = packages.filter { (_, v) -> v.first().engine != "Google" }
+    val notGoogle = packages.filter { (_, v) ->
+        v.first().engine != "Google" && v.first().sourceId != app.murmur.voice.SystemTtsVoiceSource.ID
+    }
     val best = notGoogle.maxWithOrNull(compareBy<Pair<VoicePackage, List<Voice>>> { (_, v) -> v.maxOf { it.qualityRank } }
             .thenByDescending { (pkg, _) -> pkg.sizeMb ?: Int.MAX_VALUE })
     val quick = notGoogle.filter { (_, v) -> v.any { it.language == country } }.ifEmpty { notGoogle }
-        .minByOrNull { (pkg, _) -> pkg.sizeMb ?: Int.MAX_VALUE }
+        .minWithOrNull(
+            compareBy<Pair<VoicePackage, List<Voice>>> { (pkg, _) -> pkg.minRamMb ?: Int.MAX_VALUE }
+                .thenBy { (pkg, _) -> pkg.sizeMb ?: Int.MAX_VALUE },
+        )
     val google = packages.firstOrNull { (_, v) -> v.first().engine == "Google" && v.any { it.language == country } }
         ?: packages.firstOrNull { (_, v) -> v.first().engine == "Google" }
-    return listOfNotNull(
-        quick?.let { VoiceChoice(it.first, it.second, it.first.highlight) },
-        best?.takeIf { it.first.id != quick?.first?.id }?.let { VoiceChoice(it.first, it.second, it.first.highlight) },
-        google?.let { VoiceChoice(it.first, it.second, "Uses Google's speech app on this phone") },
-    )
+    val quickChoice = quick?.let {
+        VoiceChoice(it.first, it.second, if (profile.tier == DeviceTier.LOW) "Recommended for this phone · ${it.first.highlight}" else it.first.highlight)
+    }
+    val bestChoice = best?.takeIf { it.first.id != quick?.first?.id }?.let {
+        val reason = when {
+            profile.isHeavyForDevice(it.first) -> "${it.first.highlight} · May run slowly on this phone"
+            profile.tier == DeviceTier.MID || (profile.tier == DeviceTier.HIGH && google == null) ->
+                "Recommended for this phone · ${it.first.highlight}"
+            else -> it.first.highlight
+        }
+        VoiceChoice(it.first, it.second, reason)
+    }
+    val googleChoice = google?.let {
+        val reason = if (profile.tier == DeviceTier.HIGH) {
+            "Recommended · Uses Google's speech app on this phone"
+        } else {
+            "Uses Google's speech app on this phone"
+        }
+        VoiceChoice(it.first, it.second, reason)
+    }
+    return when (profile.tier) {
+        DeviceTier.LOW -> listOfNotNull(quickChoice, bestChoice, googleChoice)
+        DeviceTier.MID -> listOfNotNull(bestChoice, quickChoice, googleChoice)
+        DeviceTier.HIGH -> listOfNotNull(googleChoice, bestChoice, quickChoice)
+    }
 }
 
 @Composable
@@ -359,9 +389,9 @@ private fun VoicePage(chosen: String?, onChoose: (String) -> Unit) {
     val all by c.voices.voices.collectAsStateWithLifecycle()
     val installed by c.voices.installed.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { c.voices.activateAll() }
-    val choices = remember(all) { voiceChoices(all) }
+    val choices = remember(all, c.deviceProfile) { voiceChoices(all, c.deviceProfile) }
     fun isInstalled(choice: VoiceChoice) = choice.voices.any { it.id in installed }
-    // Preselect a voice that's already downloaded, otherwise the small one.
+    // Preselect a voice that's already downloaded, otherwise the recommended option for this device.
     LaunchedEffect(choices) {
         if (chosen == null) (choices.firstOrNull(::isInstalled) ?: choices.firstOrNull())?.let { onChoose(it.pkg.id) }
     }

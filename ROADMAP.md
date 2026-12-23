@@ -32,6 +32,7 @@ A full pass over the code (playback, notifications, sharing, importing, library,
 - **Release signing key.** Release builds are unsigned until a release key is configured (see below). Needs a key you create and keep.
 - **Source code link.** The About page has no source link (open-sourcing is undecided). Send feedback is done.
 - **Privacy policy for the Play listing.** The in-app Privacy page exists; Play also needs it at a public web address.
+- **GPL-3.0 (`espeak-ng`) + proprietary ML Kit licensing (`play` flavor).** Decide before any public `play` release how to handle linking GPL-3.0 `espeak-ng` (bundled in `sherpa-onnx`) with proprietary Google ML Kit libraries in the same APK. Options: ship `play` without `espeak-ng` (using Google ML Kit GenAI TTS, System TTS, and/or non-GPL models), move `espeak-ng` into a separate open-source engine/plugin app, or confirm distribution terms with counsel. The `foss` flavor has no ML Kit and is clean.
 - **"Read aloud with Murmur"** doesn't appear in Chrome's text selection menu (cause unknown).
 - **Test on a phone**: library export and import, the Up next list, the About pages, and startup speed (the emulator froze repeatedly from memory pressure, so these weren't checked there).
 

@@ -278,8 +278,8 @@ class MlKitVoiceSource(context: Context, private val scope: CoroutineScope) : Pl
                         VoiceInfo.Gender.MALE -> Gender.MALE
                         else -> documented?.first
                     },
-                    quality = "",
-                    qualityRank = 0,
+                    quality = "Best",
+                    qualityRank = 3,
                     speed = "Fast",
                     pkg = pkg,
                     sound = documented?.second.orEmpty(),

@@ -18,7 +18,10 @@ import java.util.concurrent.Executors
  *
  * This is the only file that touches the sherpa-onnx API.
  */
-class Synthesizer(private val voices: VoiceRepository) {
+class Synthesizer(
+    private val voices: VoiceRepository,
+    private val numThreads: Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 4),
+) {
 
     private val thread = Executors.newSingleThreadExecutor { r ->
         Thread(r, "murmur-tts").apply { priority = Thread.MAX_PRIORITY - 1 }
@@ -61,7 +64,7 @@ class Synthesizer(private val voices: VoiceRepository) {
     }
 
     private fun configFor(type: EngineType, f: VoiceFiles): OfflineTtsConfig {
-        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        val threads = numThreads.coerceIn(1, 4)
         val model = when (type) {
             EngineType.KOKORO -> OfflineTtsModelConfig(
                 kokoro = OfflineTtsKokoroModelConfig(
@@ -70,6 +73,7 @@ class Synthesizer(private val voices: VoiceRepository) {
                     tokens = f.tokens.absolutePath,
                     dataDir = f.espeakData?.absolutePath.orEmpty(),
                     lexicon = f.lexicons.joinToString(",") { it.absolutePath },
+                    dictDir = f.dictDir?.absolutePath.orEmpty(),
                 ),
                 numThreads = threads,
                 debug = false,

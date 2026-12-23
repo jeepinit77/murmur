@@ -355,10 +355,18 @@ fun DownloadVoicesScreen(onBack: () -> Unit) {
 
     val languages = downloads.flatMap { it.languages }.distinct()
         .sortedWith(compareBy<String> { it != deviceLanguage }.thenBy { languageName(it) })
-    val order = compareBy<Download> { deviceLanguage !in it.languages }
-        .thenByDescending { it.qualityRank }
-        .thenBy { it.pkg.sizeMb ?: Int.MAX_VALUE }
-        .thenBy { it.pkg.name }
+    val order = if (c.deviceProfile.tier == app.murmur.voice.DeviceTier.LOW) {
+        compareBy<Download> { deviceLanguage !in it.languages }
+            .thenBy { it.pkg.minRamMb ?: Int.MAX_VALUE }
+            .thenByDescending { it.qualityRank }
+            .thenBy { it.pkg.sizeMb ?: Int.MAX_VALUE }
+            .thenBy { it.pkg.name }
+    } else {
+        compareBy<Download> { deviceLanguage !in it.languages }
+            .thenByDescending { it.qualityRank }
+            .thenBy { it.pkg.sizeMb ?: Int.MAX_VALUE }
+            .thenBy { it.pkg.name }
+    }
     val visible = downloads.filter { languageFilter == null || languageFilter in it.languages }
     val done = visible.filter { d -> d.voices.any { it.id in installed } }.sortedWith(order)
     val available = visible.filter { d -> d.voices.none { it.id in installed } }.sortedWith(order)
@@ -448,12 +456,29 @@ private fun DownloadRow(c: AppContainer, d: Download, isInstalled: Boolean, shap
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                // Some voices may only be used non-commercially; say so before downloading.
-                pkg.license?.takeIf { it.contains("non-commercial", ignoreCase = true) || it.contains("-NC", ignoreCase = true) }?.let {
+                if (pkg.description.isNotBlank()) {
                     Text(
-                        "Non-commercial use only ($it)",
+                        pkg.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                if (c.deviceProfile.isHeavyForDevice(pkg)) {
+                    Text(
+                        "Large model — may run slowly on this phone.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                // Some voices may only be used non-commercially; say so before downloading.
+                if (pkg.nonCommercial) {
+                    Text(
+                        pkg.license?.let { "Non-commercial use only ($it)" } ?: "Non-commercial use only",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.padding(top = 2.dp),
                     )
                 }
                 when (val s = state) {
@@ -493,7 +518,14 @@ private fun DownloadRow(c: AppContainer, d: Download, isInstalled: Boolean, shap
                 }
             }
             val busy = state is DownloadState.Running || state == DownloadState.Queued
+            val builtIn = d.voices.first().sourceId == app.murmur.voice.SystemTtsVoiceSource.ID
             when {
+                builtIn -> Text(
+                    "Built in",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
                 busy -> IconButton(onClick = { source.cancelDownload(pkg) }) {
                     Icon(Icons.Filled.Close, contentDescription = "Cancel download")
                 }

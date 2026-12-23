@@ -16,6 +16,10 @@ data class VoicePackage(
     val description: String,
     /** Short reason to pick this download, e.g. "Most natural" or "Fast to start". */
     val highlight: String,
+    /** True when the package or its fine-tuning lineage restricts commercial use. */
+    val nonCommercial: Boolean = false,
+    /** Approximate RAM headroom (MB) recommended for smooth playback. */
+    val minRamMb: Int? = null,
 )
 
 /** One selectable voice, from any [VoiceSource]. */

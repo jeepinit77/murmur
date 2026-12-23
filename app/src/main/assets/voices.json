@@ -6,12 +6,17 @@
       "name": "Kokoro (English)",
       "engine": "kokoro",
       "languages": ["en-US", "en-GB"],
-      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-en-v0_19.tar.bz2",
-      "sha256": "912804855a04745fa77a30be545b3f9a5d15c4d66db00b88cbcd4921df605ac7",
-      "sizeMb": 305,
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-en-v0_19.tar.bz2",
+      "sha256": "c9f0dd393615805b0bab050c340834d5e684e732aec91c0e860cd30e982c08bd",
+      "sizeMb": 99,
+      "minRamMb": 300,
       "quality": "Best",
       "license": "Apache-2.0",
-      "description": "Most natural-sounding voices. 11 American and British speakers. Needs ~400 MB RAM.",
+      "nonCommercial": false,
+      "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "modelCardUrl": "https://huggingface.co/hexgrad/Kokoro-82M",
+      "attribution": "Kokoro-82M v0.19 by hexgrad (int8 ONNX export by k2-fsa/sherpa-onnx).",
+      "description": "Most natural-sounding voices. 11 American and British speakers. Quantized (int8) for smaller download and faster phone playback.",
       "speakers": [
         {"name": "Default blend", "language": "en-US"},
         {"name": "Bella", "gender": "female", "language": "en-US"},
@@ -32,12 +37,17 @@
       "name": "Kokoro v1.0 (multilingual)",
       "engine": "kokoro",
       "languages": ["en-US", "en-GB", "es-ES", "fr-FR", "it-IT", "pt-BR", "hi-IN", "ja-JP", "zh-CN"],
-      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2",
-      "sha256": "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4",
-      "sizeMb": 334,
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2",
+      "sha256": "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653",
+      "sizeMb": 127,
+      "minRamMb": 350,
       "quality": "Best",
       "license": "Apache-2.0",
-      "description": "53 speakers in English, Spanish, French, Italian, Portuguese, Hindi, Japanese and Chinese.",
+      "nonCommercial": false,
+      "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "modelCardUrl": "https://huggingface.co/hexgrad/Kokoro-82M",
+      "attribution": "Kokoro-82M v1.0 by hexgrad (int8 ONNX export by k2-fsa/sherpa-onnx).",
+      "description": "53 speakers in English, Spanish, French, Italian, Portuguese, Hindi, Japanese and Chinese. Quantized (int8) for smaller download and faster phone playback.",
       "defaultSpeaker": 3,
       "speakers": [
         {"name": "Alloy", "gender": "female", "language": "en-US"},
@@ -103,11 +113,16 @@
       "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium.tar.bz2",
       "sha256": "9e3febfacf0abf4270172d2958bcec246032b7e88efc2720840cc80c93de334e",
       "sizeMb": 64,
+      "minRamMb": 120,
       "quality": "Good",
       "speed": "Fast",
-      "license": "Blizzard license (non-commercial use)",
+      "license": "Blizzard 2013 Lessac license (non-commercial)",
+      "nonCommercial": true,
+      "licenseUrl": "https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html",
+      "modelCardUrl": "https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/lessac/medium/MODEL_CARD",
+      "attribution": "Trained on the Blizzard Challenge 2013 Lessac corpus (research/non-commercial use only).",
       "gender": "female",
-      "description": "Clear female US voice. Very fast; recommended for the system TTS engine and TalkBack."
+      "description": "Clear female US voice. Fast and low-memory."
     },
     {
       "id": "vits-piper-en_US-ryan-medium",
@@ -117,11 +132,16 @@
       "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-ryan-medium.tar.bz2",
       "sha256": "c546af78b6395b4e7c4ce1ed899438b64426a362f5d4ec5fecd090ded9ad7505",
       "sizeMb": 64,
+      "minRamMb": 120,
       "quality": "Good",
       "speed": "Fast",
-      "license": "CC BY-NC-SA 4.0",
+      "license": "CC BY-NC-SA 4.0 / Blizzard Lessac lineage (non-commercial)",
+      "nonCommercial": true,
+      "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+      "modelCardUrl": "https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/ryan/medium/MODEL_CARD",
+      "attribution": "RyanSpeech dataset (CC BY-NC-SA 4.0); fine-tuned from en_US-lessac-medium.",
       "gender": "male",
-      "description": "Male US voice."
+      "description": "Male US voice. Fast and low-memory."
     },
     {
       "id": "vits-piper-en_US-amy-low",
@@ -131,11 +151,15 @@
       "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-amy-low.tar.bz2",
       "sha256": "c70f5284a09a7fd4ed203b39b2ff51cac1432b422b852eb647b481dade3cf639",
       "sizeMb": 64,
+      "minRamMb": 80,
       "quality": "Fair",
       "speed": "Fastest",
-      "license": "Public domain (dataset)",
+      "license": "See model card (fine-tuned from Ryan low; non-commercial)",
+      "nonCommercial": true,
+      "modelCardUrl": "https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/amy/low/MODEL_CARD",
+      "attribution": "Mycroft mimic3-voices dataset; fine-tuned from en_US-ryan (low).",
       "gender": "female",
-      "description": "Smallest and fastest download."
+      "description": "Low-quality 16 kHz female US voice. Very fast on older phones."
     },
     {
       "id": "vits-piper-en_GB-alan-medium",
@@ -145,11 +169,16 @@
       "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-alan-medium.tar.bz2",
       "sha256": "a48d4017da0f77668b27bed63fe6e04dd64c6397e1fadad4f460efb0ef7c9012",
       "sizeMb": 64,
+      "minRamMb": 120,
       "quality": "Good",
       "speed": "Fast",
-      "license": "CC BY-SA 4.0",
+      "license": "CC BY-SA 4.0 / Blizzard Lessac lineage (non-commercial)",
+      "nonCommercial": true,
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+      "modelCardUrl": "https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_GB/alan/medium/MODEL_CARD",
+      "attribution": "Mycroft mimic3-voices en_UK/apope_low; fine-tuned from en_US-lessac-medium.",
       "gender": "male",
-      "description": "Male British voice."
+      "description": "Male British voice. Fast and low-memory."
     },
     {
       "id": "vits-piper-de_DE-thorsten-medium",
@@ -159,11 +188,16 @@
       "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-de_DE-thorsten-medium.tar.bz2",
       "sha256": "50487d9c95fdf2191f31d2588569381063ba1591dcd4c7d4bdd30f12b2191714",
       "sizeMb": 64,
+      "minRamMb": 120,
       "quality": "Good",
       "speed": "Fast",
       "license": "CC0-1.0",
+      "nonCommercial": false,
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "modelCardUrl": "https://huggingface.co/rhasspy/piper-voices/blob/main/de/de_DE/thorsten/medium/MODEL_CARD",
+      "attribution": "Thorsten-Voice dataset by Thorsten Müller (CC0); fine-tuned from rdh (CC0).",
       "gender": "male",
-      "description": "Male German voice."
+      "description": "Male German voice. Fast and low-memory."
     },
     {
       "id": "vits-piper-es_ES-davefx-medium",
@@ -173,11 +207,16 @@
       "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-es_ES-davefx-medium.tar.bz2",
       "sha256": "a3f6beb54a9cb893279f72978a22f807a4d9fc9c7848157b524d5cc7b7f58b22",
       "sizeMb": 64,
+      "minRamMb": 120,
       "quality": "Good",
       "speed": "Fast",
-      "license": "CC0-1.0",
+      "license": "CC0-1.0 / Blizzard Lessac lineage (non-commercial)",
+      "nonCommercial": true,
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "modelCardUrl": "https://huggingface.co/rhasspy/piper-voices/blob/main/es/es_ES/davefx/medium/MODEL_CARD",
+      "attribution": "NabuCasa/voice-datasets (CC0); fine-tuned from en_US-lessac.",
       "gender": "male",
-      "description": "Male Spanish voice."
+      "description": "Male Spanish voice. Fast and low-memory."
     },
     {
       "id": "vits-piper-fr_FR-siwis-medium",
@@ -187,11 +226,16 @@
       "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-siwis-medium.tar.bz2",
       "sha256": "375909aa30842b3a4efa10b1beb1d761af792960ae6873b4d53889f96c66195b",
       "sizeMb": 64,
+      "minRamMb": 120,
       "quality": "Good",
       "speed": "Fast",
       "license": "CC BY 4.0",
+      "nonCommercial": false,
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "modelCardUrl": "https://huggingface.co/rhasspy/piper-voices/blob/main/fr/fr_FR/siwis/medium/MODEL_CARD",
+      "attribution": "SIWIS French Speech Synthesis Database (University of Edinburgh); fine-tuned from hifi_tts_92.",
       "gender": "female",
-      "description": "Female French voice."
+      "description": "Female French voice. Fast and low-memory."
     }
   ]
 }

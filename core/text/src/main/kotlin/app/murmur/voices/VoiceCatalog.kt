@@ -44,6 +44,16 @@ data class VoicePack(
     val speakers: List<Speaker> = emptyList(),
     val defaultSpeaker: Int = 0,
     val sha256: String? = null,
+    /** True when the model or its fine-tuning base model restricts commercial use. */
+    val nonCommercial: Boolean = false,
+    /** Link to the license text, when available. */
+    val licenseUrl: String? = null,
+    /** Link to the upstream model card or source repository, when available. */
+    val modelCardUrl: String? = null,
+    /** Dataset, author, and base-model lineage attribution. */
+    val attribution: String? = null,
+    /** Approximate RAM headroom (MB) recommended for smooth playback. */
+    val minRamMb: Int? = null,
 ) {
     val primaryLocale: Locale get() = Locale.forLanguageTag(languages.first())
 

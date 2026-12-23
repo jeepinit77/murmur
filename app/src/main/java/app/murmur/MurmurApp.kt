@@ -23,8 +23,10 @@ import app.murmur.playback.Reader
 import app.murmur.playback.SoundCues
 import app.murmur.playback.WorkingSounds
 import app.murmur.settings.Settings
+import app.murmur.voice.DeviceProfile
 import app.murmur.voice.SherpaVoiceSource
 import app.murmur.voice.Synthesizer
+import app.murmur.voice.SystemTtsVoiceSource
 import app.murmur.voice.VoiceRepository
 import app.murmur.voice.VoiceSources
 import app.murmur.voice.extraVoiceSources
@@ -103,13 +105,15 @@ class AppContainer(context: Context) {
         .addNetworkInterceptor(app.murmur.web.PlainHttp.httpsOnly)
         .build()
     val settings = Settings(context)
+    val deviceProfile: DeviceProfile = DeviceProfile.from(context)
     /** Downloadable sherpa-onnx voice packs (Kokoro, Piper). */
     val packs = VoiceRepository(context)
-    private val synthesizer = Synthesizer(packs)
+    private val synthesizer = Synthesizer(packs, deviceProfile.recommendedThreads())
     private val sherpa = SherpaVoiceSource(packs, synthesizer, appScope)
+    private val systemTts = SystemTtsVoiceSource(context, appScope)
     /** Every voice the app can speak with, from all sources available in this build and on this phone. */
     val voices = VoiceSources(
-        listOf(sherpa) + extraVoiceSources(context, appScope),
+        listOf(sherpa) + extraVoiceSources(context, appScope) + listOf(systemTts),
         sherpa, packs, settings, appScope,
     )
     val library = LibraryStore(context, appScope)

@@ -93,7 +93,15 @@ fun VoiceCreditsScreen(onBack: () -> Unit) {
             "Downloadable voices are made by their authors and shared under their own licenses. " +
                 "Voices marked non-commercial may only be used for personal, non-commercial listening.",
         )
-        NoticeRows(catalog.voices.map { Triple(it.name, it.license, it.description.takeIf { d -> d.isNotBlank() }) })
+        NoticeRows(
+            catalog.voices.map { v ->
+                val details = listOfNotNull(
+                    v.attribution?.takeIf { it.isNotBlank() },
+                    v.description.takeIf { it.isNotBlank() },
+                ).joinToString(" ").ifBlank { null }
+                Triple(v.name, v.license, details)
+            },
+        )
     }
 }
 

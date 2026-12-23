@@ -30,6 +30,12 @@ class VoiceCatalogTest {
             val genders = listOfNotNull(v.gender) + v.speakers.mapNotNull { it.gender }
             assertTrue("${v.id} has an unknown gender", genders.all { it == "female" || it == "male" })
             assertTrue("${v.id} has no gender", v.speakers.isNotEmpty() || v.gender != null)
+            v.licenseUrl?.let { assertTrue("${v.id} licenseUrl must be https", it.startsWith("https://")) }
+            v.modelCardUrl?.let { assertTrue("${v.id} modelCardUrl must be https", it.startsWith("https://")) }
+            v.minRamMb?.let { assertTrue("${v.id} minRamMb must be positive", it > 0) }
+            if (v.license.contains("non-commercial", ignoreCase = true) || v.license.contains("-NC", ignoreCase = true)) {
+                assertTrue("${v.id} should set nonCommercial=true", v.nonCommercial)
+            }
             v.speakers.forEach { s -> s.language?.let { assertTrue("${v.id}/${s.name}: $it", it in v.languages) } }
         }
         assertEquals(EngineType.KOKORO, catalog.voices.first().engine)

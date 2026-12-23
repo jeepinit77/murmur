@@ -43,8 +43,19 @@ class SherpaVoiceSource(
 
     override fun release() = synthesizer.release()
 
-    /** The voice a pack uses by default, e.g. to pick one automatically after a download. */
-    fun defaultVoiceId(pack: VoicePack): String = voiceId(pack.id, pack.defaultSpeaker)
+    /** The voice a pack uses by default for [locale], e.g. to pick one automatically after a download. */
+    fun defaultVoiceId(pack: VoicePack, locale: Locale = Locale.getDefault()): String {
+        if (pack.speakers.isEmpty()) return voiceId(pack.id, 0)
+        val tag = locale.toLanguageTag()
+        val lang = locale.language
+        val speakerIndex = pack.speakers.indexOfFirst { (it.language ?: pack.languages.first()).equals(tag, ignoreCase = true) }
+            .takeIf { it >= 0 }
+            ?: pack.speakers.indexOfFirst {
+                Locale.forLanguageTag(it.language ?: pack.languages.first()).language == lang
+            }.takeIf { it >= 0 }
+            ?: pack.defaultSpeaker.coerceIn(0, pack.speakers.lastIndex)
+        return voiceId(pack.id, speakerIndex)
+    }
 
     private fun installedVoiceIds(packIds: Set<String>): Set<String> =
         voices.value.filter { it.pkg.id in packIds }.map { it.id }.toSet()
@@ -68,6 +79,8 @@ class SherpaVoiceSource(
                 pack.speed.isNotBlank() -> "Fast to start"
                 else -> ""
             },
+            nonCommercial = pack.nonCommercial,
+            minRamMb = pack.minRamMb,
         )
         fun voice(speaker: Int, name: String, gender: String?, language: String) = Voice(
             id = voiceId(pack.id, speaker),

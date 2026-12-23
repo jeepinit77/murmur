@@ -93,7 +93,46 @@ class VoiceSources(
 
     fun languageOf(voice: Voice): String = java.util.Locale.forLanguageTag(voice.language).language
 
+    @Volatile
+    private var preferredPkgId: String? = null
+
+    /**
+     * Remembers [pkgId] (e.g. chosen during onboarding) and selects its best voice for the
+     * device's locale immediately if ready, or as soon as it finishes installing.
+     */
+    fun selectOnInstall(pkgId: String) {
+        val match = bestVoiceInPackage(pkgId, installed.value)
+        if (match != null) {
+            preferredPkgId = null
+            settings.setVoice(match.id)
+        } else {
+            preferredPkgId = pkgId
+        }
+    }
+
+    private fun bestVoiceInPackage(pkgId: String, ready: Set<String>): Voice? {
+        val candidates = voices.value.filter { it.pkg.id == pkgId && it.id in ready }
+        if (candidates.isEmpty()) return null
+        val locale = java.util.Locale.getDefault()
+        val tag = locale.toLanguageTag()
+        val lang = locale.language
+        val pack = packs.catalog.byId(pkgId)
+        val defaultId = pack?.let { sherpa.defaultVoiceId(it, locale) }
+        return candidates.firstOrNull { it.id == defaultId }
+            ?: candidates.firstOrNull { it.language.equals(tag, ignoreCase = true) }
+            ?: candidates.firstOrNull { languageOf(it) == lang }
+            ?: candidates.first()
+    }
+
     private fun ensureSelection(ready: Set<String>) {
+        preferredPkgId?.let { pkgId ->
+            val match = bestVoiceInPackage(pkgId, ready)
+            if (match != null) {
+                preferredPkgId = null
+                settings.setVoice(match.id)
+                return
+            }
+        }
         val current = settings.voice.value
         if (current != null && current in ready) return
         // A source (Google voices) may still be loading at startup; don't replace its voice yet.
@@ -107,7 +146,15 @@ class VoiceSources(
 
     private fun fallback(ready: Set<String>): String? {
         packs.installedPacks().firstOrNull()?.let { return sherpa.defaultVoiceId(it) }
-        return voices.value.firstOrNull { it.id in ready }?.id
+        val nonSystem = voices.value.filter { it.id in ready && it.sourceId != SystemTtsVoiceSource.ID }
+        nonSystem.maxByOrNull { it.qualityRank }?.let { return it.id }
+        val locale = java.util.Locale.getDefault()
+        val tag = locale.toLanguageTag()
+        val lang = locale.language
+        val system = voices.value.filter { it.id in ready && it.sourceId == SystemTtsVoiceSource.ID }
+        return system.firstOrNull { it.language.equals(tag, ignoreCase = true) }?.id
+            ?: system.firstOrNull { languageOf(it) == lang }?.id
+            ?: system.firstOrNull()?.id
     }
 
     private companion object {
