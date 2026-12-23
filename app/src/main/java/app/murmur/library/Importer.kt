@@ -180,9 +180,7 @@ class Importer(
             val kinds = ArrayList<ScannedPages.Kind>()
             val pages = (1..pdf.numberOfPages).map { page ->
                 currentCoroutineContext().ensureActive()
-                stripper.startPage = page
-                stripper.endPage = page
-                stripper.getText(pdf).also { kinds += ScannedPages.kind(it, stripper.imageShare) }
+                stripper.pageText(pdf, page).also { kinds += ScannedPages.kind(it, stripper.imageShare) }
             }
             val recognized = if (pageReader != null) {
                 recognizeScans(file, kinds, pageReader, onStage)?.filter { (i, lines) -> ScannedPages.prefersRecognized(pages[i], lines) }

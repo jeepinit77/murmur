@@ -19,7 +19,6 @@ A pass over web import, the text pipeline and file formats, and playback, librar
 - Web import: tables with colspan, rowspan and several heading rows; inline code in a sentence is kept; one notice for wrapped code blocks; "next post" links aren't added as page 2; footnotes and reference sections left out; bot-check pages tried in the off-screen browser; `<meta refresh>` followed.
 
 **Suspected, to check on the phone**
-- Two-column PDFs (academic papers) may come out with the columns' lines interleaved.
 - Newspaper-style columns in photos may be read as a table.
 - Two items opened quickly one after the other may finish loading out of order.
 - The 15-minute guard against devices resuming playback uses Media3's deprecated `onPlayerCommandRequest`; check it still runs.
@@ -297,9 +296,9 @@ PDFs without a text layer, or with some scanned pages, are read with ML Kit text
 - PDFs imported before this change, and PDFs from web links, have no kept file (web links open the page instead).
 - Not yet: several images shared at once as one item (pages of a scanned letter, for example).
 
-### Better PDF layout — Planned
+### Better PDF layout — In progress
 Use where each piece of text is on the page (PDFBox's text positions) rather than reading line by line:
-- Two-column pages in reading order
+- Done: pages with two or more columns of text are read one column after another. Titles and captions that cross the columns are read where they are, and tables stay whole ([PageColumns.kt](core/text/src/main/kotlin/app/murmur/text/PageColumns.kt)). **Refresh PDF text** applies it to PDFs already in the library.
 - Headings found by font size, as chapters; PDF bookmarks as chapters when there are any
 - Footnotes at the bottom of a page left out or read at the end, and footnote numbers in the text left out
 - Running headers and footers found by position as well as by repeated text
